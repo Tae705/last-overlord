@@ -1,0 +1,669 @@
+// 화면 (DOM). 모든 화면은 app(main.js)을 통해 상태를 읽고 바꾼다.
+// 세로 1080×1920 기준, 손가락 터치 우선 (버튼 최소 112px ≈ 휴대폰에서 40pt).
+(function (T) {
+  'use strict';
+  const D = T.DATA, M = T.META, fmt = T.Render.fmt;
+  const ART = '../art/';
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const n0 = (v) => Math.round(v).toLocaleString('ko-KR');
+  const big = (v) => (v >= 1e6 ? fmt(v) : n0(v));
+  const pct = (v, d = 1) => (v * 100).toFixed(d).replace(/\.0+$/, '') + '%';
+  let app = null, screenEl = null, cleanup = null;
+
+  // ───────── 공통 ─────────
+  const coin = '<i class="coin"></i>', gem = '<i class="gem"></i>', shard = '<i class="shard"></i>';
+  const wallet = (p) => `<div class="wallet"><div class="chip">${coin}<b class="num">${big(p.gold)}</b></div><div class="chip">${gem}<b class="num">${big(p.gems)}</b></div></div>`;
+  const cpChip = (p) => `<div class="chip cp"><span>전투력</span><b class="num">${big(M.combatPower(p))}</b></div>`;
+  const head = (title, en, p, extra) => `<div class="scr-head"><button class="back" data-act="back" aria-label="뒤로">‹</button><div class="scr-title">${title}<small>${en}</small></div>${wallet(p)}</div><div class="subbar">${cpChip(p)}${extra || ''}</div>`;
+  const noxEye = (txt, id = '') => `<div class="nox-line" ${id ? `id="${id}"` : ''}><div class="nox-eye"></div><span>${txt}</span></div>`;
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  function toast(msg, bad) { const t = document.createElement('div'); t.textContent = msg; if (bad) t.className = 'bad'; $('#toast').appendChild(t); setTimeout(() => t.remove(), 2800); }
+  const gradeOf = (g) => D.GRADES[g];
+  const spr2 = (src, cls = '') => `<div class="sprite2 ${cls}" style="background-image:url(${src})"></div>`;
+  const famSrc = (id) => `${ART}sprites/familiars/fam_${id}.png`;
+  const iconSrc = (slot) => `${ART}sprites/icons/slot_${slot}.png`;
+  const mountSrc = (id) => `${ART}sprites/mounts/mount_${id}.png`;
+
+  // 전투력이 바뀌면 화면 위에 잠깐 띄운다
+  let lastCP = null;
+  function cpPop() {
+    const v = M.combatPower(app.p), prev = lastCP; lastCP = v;
+    $$('.chip.cp b').forEach((b) => (b.textContent = big(v)));
+    if (prev == null || v === prev) return;
+    const up = v > prev, el = document.createElement('div');
+    el.className = 'cp-pop ' + (up ? 'up' : 'dn');
+    el.innerHTML = `<span>전투력</span><b class="num">${n0(v)}</b><em class="num">${up ? '▲' : '▼'} ${n0(Math.abs(v - prev))}</em>`;
+    $('#stage').appendChild(el); setTimeout(() => el.remove(), 1900);
+  }
+  const commit = () => { app.save(); cpPop(); };
+  // 장비를 새로 얻은 뒤: 전투력이 오르는 장비로 자동 장착하고 알려 준다
+  function gained() {
+    const ch = M.afterGain(app.p);
+    if (ch.length) toast(`자동 장착: ${ch.map((s) => D.SLOT[s].name).join(', ')}`);
+    commit();
+  }
+
+  // 화면을 다시 그려도 목록 스크롤 위치는 그대로 둔다
+  function mount(html, handlers, after) {
+    if (cleanup) { cleanup(); cleanup = null; }
+    const keep = {}; $$('[data-keep]', screenEl).forEach((el) => (keep[el.dataset.keep] = [el.scrollLeft, el.scrollTop]));
+    screenEl.innerHTML = html;
+    $$('[data-keep]', screenEl).forEach((el) => { const k = keep[el.dataset.keep]; if (k) { el.scrollLeft = k[0]; el.scrollTop = k[1]; } });
+    const root = screenEl.firstElementChild;
+    root.addEventListener('click', (ev) => {
+      const el = ev.target.closest('[data-act]'); if (!el || el.disabled) return;
+      const act = el.dataset.act;
+      if (act === 'back') { app.go('lobby'); return; }
+      if (handlers[act]) handlers[act](el.dataset.arg, el, ev);
+    });
+    if (after) cleanup = after(root) || null;
+    return root;
+  }
+  function clear() { if (cleanup) { cleanup(); cleanup = null; } screenEl.innerHTML = ''; }
+
+  // 카드 결과 (소환 · 합성)
+  function showCards(res, line, onClose) {
+    const cards = res.slice(0, 30).map((r, i) => {
+      const img = r.kind === 'equip' ? `<img src="${iconSrc(r.slot)}" alt="">` : spr2(famSrc(r.id));
+      const nm = r.kind === 'equip' ? M.itemName({ slot: r.slot, era: r.era }) : D.FAMILIAR[r.id].name;
+      const d = r.dup ? (r.kind === 'equip' ? '중복 → 여분 +1' : `중복 → 경험치 +${r.gain}${r.lvUp ? ` (Lv +${r.lvUp})` : ''}`) : gradeOf(r.g).name;
+      return `<div class="card grade-${r.g} ${r.g >= 3 ? 'hi' : ''}" style="animation-delay:${Math.min(i, 14) * 0.05}s">${r.dup ? '' : '<span class="new">NEW</span>'}${img}<div class="n gname grade-${r.g}">${nm}</div><div class="d">${d}</div></div>`;
+    }).join('');
+    const more = res.length > 30 ? `<p class="hint">그 밖에 ${res.length - 30}개</p>` : '';
+    const ov = document.createElement('div'); ov.className = 'g-res';
+    ov.innerHTML = `${noxEye(line)}<div class="cards scroll-y" style="grid-template-columns:repeat(${Math.min(5, res.length)}, minmax(0, 190px))">${cards}</div>${more}<button class="btn btn-primary" data-x="close">확인</button>`;
+    ov.addEventListener('click', (e) => { e.stopPropagation(); if (e.target.closest('[data-x="close"]')) { ov.remove(); if (onClose) onClose(); } });
+    screenEl.firstElementChild.appendChild(ov);
+  }
+
+  // ───────── 로비 ─────────
+  function lobby() {
+    const p = app.p;
+    const readyR = D.RESEARCH.some((n) => M.nodeState(p, n).state === 'ready');
+    const canSyn = D.SYNTH.need.some((k, g) => M.spareOf(p, g) >= k);
+    const st = app.stats();
+    const items = [
+      ['research', '연구', 'NOX 연구 트리', readyR], ['formation', '부하 편성', `${p.formation.length} / ${st.minionSlots} 편성`],
+      ['equip', '장비', canSyn ? '합성 가능' : `조각 ${big(p.shards)}`, canSyn], ['gacha', '소환', '장비 · 사역마', p.gems >= D.GACHA.cost10],
+      ['familiar', '사역마', `${Object.keys(p.familiars).length}마리 보유`], ['mount', '탈것', M.lvOf(p, 't3') ? '시대 3 해금' : '시대 3에 해금'],
+    ];
+    const line = p.runs === 0 ? '마왕님, 첫 출격입니다. 살아 있는 적이 1,000을 넘으면 마왕성이 함락됩니다.' : readyR ? '연구할 수 있는 항목이 있습니다. 강해진 뒤 출격하십시오.' : pick(D.NOX.start);
+    lastCP = M.combatPower(p);
+    mount(`<div class="scr lobby">
+      <div class="glow"></div><img class="key" src="${ART}illustration/overlord_keyart.png" alt=""><div class="fade"></div>
+      <div class="top-right">${wallet(p)}<button class="icon-btn" data-act="settings" aria-label="설정"><i class="gear"></i></button></div>
+      <div class="logo"><div class="en">THE LAST OVERLORD</div><h1>마왕성<br>최후의 방어전</h1><p>용사는 끝없이 온다. 마왕은 끝없이 강해진다.</p></div>
+      ${noxEye(line)}
+      <div class="lobby-menu">
+        <button class="btn btn-primary" data-act="sortie">출격 <span class="num">W1 →</span></button>
+        <div class="menu-grid">${items.map(([k, b, s, dot]) => `<button class="mbtn" data-act="go" data-arg="${k}"><span class="ico"><i></i></span><b>${b}</b><small>${s}</small>${dot ? '<i class="dot"></i>' : ''}</button>`).join('')}</div>
+      </div>
+      <div class="lobby-stats">
+        <div class="cp-big"><span>전투력</span><b class="num">${n0(lastCP)}</b></div>
+        <div><span>최고 웨이브</span><b class="num">${n0(p.bestWave)}</b></div>
+        <div><span>시대</span><b class="num">${p.era}</b></div>
+        <div><span>출격</span><b class="num">${n0(p.runs)}</b></div>
+      </div></div>`,
+    { sortie: () => app.startBattle(), go: (k) => app.go(k), settings: () => settingsModal() });
+  }
+
+  // ───────── 연구 트리 ─────────
+  function nodePos(n) {
+    if (!n.br) return [0, 0];
+    const a = (D.BR[n.br].angle * Math.PI) / 180, r = 190 + (n.i - 1) * 150, lat = n.lat * 92;
+    return [Math.cos(a) * r - Math.sin(a) * lat, Math.sin(a) * r + Math.cos(a) * lat];
+  }
+  const TYPE_NAME = { normal: '일반 노드', enhance: '강화 노드', choice: '선택 노드', core: '핵심 노드', final: '최종 노드', era: '시대 노드' };
+  const VIEW_BOX = { x0: 0, y0: 160, x1: 1080, y1: 1140 };     // 트리가 보이는 영역 (제목 아래 ~ 설명 패널 위)
+  let researchView = null;                                       // 화면을 나갔다 와도 보던 위치 유지
+  function research(selId) {
+    const p = app.p; let sel = selId || 'a1';
+    const pos = Object.fromEntries(D.RESEARCH.map((n) => [n.id, nodePos(n)]));
+    const labelPos = Object.fromEntries(Object.entries(D.BR).map(([k, b]) => {
+      const maxI = Math.max(...D.RESEARCH.filter((n) => n.br === k).map((n) => n.i)); const a = (b.angle * Math.PI) / 180, r = 190 + (maxI - 1) * 150 + 130;
+      return [k, [Math.cos(a) * r, Math.sin(a) * r]];
+    }));
+    const pts = Object.values(pos).concat(Object.values(labelPos));
+    const bx0 = Math.min(...pts.map((q) => q[0])) - 110, bx1 = Math.max(...pts.map((q) => q[0])) + 110;
+    const by0 = Math.min(...pts.map((q) => q[1])) - 70, by1 = Math.max(...pts.map((q) => q[1])) + 110;
+    const fitS = Math.min((VIEW_BOX.x1 - VIEW_BOX.x0) / (bx1 - bx0), (VIEW_BOX.y1 - VIEW_BOX.y0) / (by1 - by0));
+    const fitView = () => ({ s: fitS, x: (VIEW_BOX.x0 + VIEW_BOX.x1) / 2 - ((bx0 + bx1) / 2) * fitS, y: (VIEW_BOX.y0 + VIEW_BOX.y1) / 2 - ((by0 + by1) / 2) * fitS });
+    const view = researchView || (researchView = fitView());
+    const minS = fitS * 0.8, maxS = 1.6;
+    function treeHtml() {
+      let lines = '';
+      for (const n of D.RESEARCH) for (const pid of n.parents) {
+        const [x1, y1] = pos[pid], [x2, y2] = pos[n.id], on = M.lvOf(p, n.id) > 0 && M.lvOf(p, pid) > 0;
+        lines += `<line x1="${x1 + 2000}" y1="${y1 + 2000}" x2="${x2 + 2000}" y2="${y2 + 2000}" stroke="${on ? D.BR[n.br].color : '#3A2D52'}" stroke-width="${on ? 6 : 4}" ${on ? '' : 'stroke-dasharray="10 10"'} />`;
+      }
+      const nodes = D.RESEARCH.map((n) => {
+        const s = M.nodeState(p, n), [x, y] = pos[n.id], col = n.br ? D.BR[n.br].color : '#36E2D2';
+        const cls = [n.type, n.id === 'core' ? 'root done' : s.state === 'done' ? 'done' : s.lv > 0 ? 'part ' + s.state : s.state, n.id === sel ? 'sel' : ''].join(' ');
+        const lv = n.id === 'core' ? '' : n.max > 1 ? `${s.lv}` : s.lv ? '✓' : '';
+        return `<div class="rn ${cls}" style="left:${x}px;top:${y}px;--bc:${col}"><i class="sh"></i><span class="lv">${lv}</span>${n.id === 'core' ? '' : `<span class="tl">${n.name}</span>`}</div>`;
+      }).join('');
+      const labels = Object.entries(D.BR).map(([k, b]) => `<div class="br-label" style="left:${labelPos[k][0]}px;top:${labelPos[k][1]}px;color:${b.color}">${b.name}</div>`).join('');
+      return `<svg>${lines}</svg>${labels}${nodes}`;
+    }
+    function sideHtml() {
+      const n = D.RNODE[sel], s = M.nodeState(p, n), col = n.br ? D.BR[n.br].color : '#36E2D2';
+      const parents = n.parents.map((id) => D.RNODE[id]);
+      const conds = [];
+      if (parents.length) conds.push([s.parentOk, `선행: ${parents.map((q) => q.name).join(' 또는 ')}`]);
+      if (n.req) conds.push([s.reqOk, `최고 웨이브 ${n0(n.req)} 도달 (현재 ${n0(p.bestWave)})`]);
+      if (n.excl) conds.push([!s.exclBlocked, `「${D.RNODE[n.excl].name}」와 함께 고를 수 없음`]);
+      let btn;
+      if (n.id === 'core') btn = '<button class="btn btn-primary" disabled>연구 완료</button>';
+      else if (s.maxed) btn = '<button class="btn btn-primary" disabled>최대 레벨</button>';
+      else btn = `<button class="btn btn-primary" data-act="buy" ${s.state === 'ready' ? '' : 'disabled'}>${s.lv ? '레벨 올리기' : '연구하기'}</button>`;
+      const cost = s.maxed || n.id === 'core' ? '' : `<div class="cost ${p.gold >= s.cost ? '' : 'no'}">${coin}<span class="num">${big(s.cost)}</span></div>`;
+      return `<div class="tp" style="--bc:${col}"><i></i>${n.br ? D.BR[n.br].name : 'NOX'} · ${TYPE_NAME[n.type]}${n.max > 1 ? ` · Lv <b class="num" style="color:var(--text)">${s.lv}</b> / ${n.max}` : ''}</div>
+        <h2>${n.name}</h2>
+        <div class="desc">${n.desc}${n.max > 1 ? '<div class="hint">레벨마다 효과가 쌓입니다.</div>' : ''}</div>
+        <div class="cond">${conds.map(([ok, t]) => `<div><span class="${ok ? 'o' : 'x'}">${ok ? '●' : '○'}</span>${t}</div>`).join('')}</div>
+        <div class="buy">${cost}${btn}</div>`;
+    }
+    const root = mount(`<div class="scr">
+      <div class="tree-view" id="tv"><div class="tree" id="tree"></div></div>
+      ${head('NOX 연구', 'RESEARCH TREE', p)}
+      <div class="legend"><span><i style="border:3px solid var(--primary)"></i>연구 가능</span><span><i style="background:#B49CFF"></i>완료</span><span><i style="border:3px solid var(--frame)"></i>잠김</span><span style="color:var(--secondary)">⬢ 시대 노드</span></div>
+      <div class="zoom"><button data-act="zin" aria-label="확대">+</button><button data-act="zout" aria-label="축소">−</button><button class="fit" data-act="zfit">전체</button></div>
+      <aside class="rside panel nox-top" id="side"></aside>
+    </div>`, {
+      buy: () => { if (M.unlock(p, sel)) { const n = D.RNODE[sel]; commit(); toast(`연구 완료: ${n.name}${n.max > 1 ? ' Lv.' + M.lvOf(p, sel) : ''}`); if (n.eff.era) toast(pick(D.NOX.era)); refresh(); } },
+      zin: () => zoomAt(1.25), zout: () => zoomAt(1 / 1.25), zfit: () => { Object.assign(view, fitView()); apply(); },
+    }, (root) => {
+      const tv = $('#tv', root);
+      // 손가락 하나: 끌어서 이동 · 두 손가락: 벌리고 좁혀 확대·축소 · 짧게 누르기: 노드 선택
+      const ptrs = new Map(); let g = null, moved = false;
+      const local = (cx, cy) => { const r = tv.getBoundingClientRect(), k = app.scale(); return [(cx - r.left) / k, (cy - r.top) / k]; };
+      const centre = () => { const a = [...ptrs.values()]; const cx = a.reduce((s, q) => s + q[0], 0) / a.length, cy = a.reduce((s, q) => s + q[1], 0) / a.length; return [cx, cy, a.length > 1 ? Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]) : 0]; };
+      const begin = () => { const [cx, cy, d] = centre(); g = { cx, cy, d, x: view.x, y: view.y, s: view.s }; };
+      const down = (e) => { if (e.button > 0) return; tv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, local(e.clientX, e.clientY)); if (ptrs.size === 1) moved = false; begin(); };
+      const move = (e) => {
+        if (!ptrs.has(e.pointerId)) return; ptrs.set(e.pointerId, local(e.clientX, e.clientY));
+        const [cx, cy, d] = centre();
+        if (Math.hypot(cx - g.cx, cy - g.cy) > 12 || (g.d && Math.abs(d - g.d) > 12)) moved = true;
+        if (!moved) return;
+        const ns = g.d && d ? Math.min(maxS, Math.max(minS, (g.s * d) / g.d)) : g.s;
+        view.x = cx - ((g.cx - g.x) / g.s) * ns; view.y = cy - ((g.cy - g.y) / g.s) * ns; view.s = ns; apply();
+      };
+      const up = (e) => {
+        if (!ptrs.has(e.pointerId)) return;
+        const pt = ptrs.get(e.pointerId); ptrs.delete(e.pointerId);
+        if (!moved && !ptrs.size && e.type === 'pointerup') tap(pt[0], pt[1]);
+        if (ptrs.size) begin();
+      };
+      tv.addEventListener('pointerdown', down); tv.addEventListener('pointermove', move);
+      tv.addEventListener('pointerup', up); tv.addEventListener('pointercancel', up);
+      tv.addEventListener('wheel', (e) => { e.preventDefault(); const [mx, my] = local(e.clientX, e.clientY); zoomAt(e.deltaY < 0 ? 1.12 : 1 / 1.12, mx, my); }, { passive: false });
+      const key = (e) => { if (e.key === 'r' || e.key === 'R') { Object.assign(view, fitView()); apply(); } };
+      window.addEventListener('keydown', key);
+      return () => window.removeEventListener('keydown', key);
+    });
+    function apply() { $('#tree', screenEl).style.transform = `translate(${view.x}px,${view.y}px) scale(${view.s})`; }
+    function zoomAt(f, mx = 540, my = (VIEW_BOX.y0 + VIEW_BOX.y1) / 2) {
+      const ns = Math.min(maxS, Math.max(minS, view.s * f));
+      view.x = mx - ((mx - view.x) * ns) / view.s; view.y = my - ((my - view.y) * ns) / view.s; view.s = ns; apply();
+    }
+    // 누른 곳에서 가장 가까운 노드를 고른다 (손가락이 노드보다 커도 잘 잡히게)
+    function tap(x, y) {
+      const tx = (x - view.x) / view.s, ty = (y - view.y) / view.s;
+      let best = null, bd = Infinity;
+      for (const n of D.RESEARCH) { const [nx, ny] = pos[n.id]; const d = Math.hypot(nx - tx, ny - ty); if (d < bd) { bd = d; best = n; } }
+      if (best && bd * view.s < Math.max(70, 60 * view.s)) { sel = best.id; refresh(); }
+    }
+    function refresh() { apply(); $('#tree', root).innerHTML = treeHtml(); $('#side', root).innerHTML = sideHtml(); $('.wallet', root).outerHTML = wallet(p); }
+    refresh();
+  }
+
+  // ───────── 부하 편성 ─────────
+  function formation() {
+    const p = app.p; let sel = 0;
+    const st = () => app.stats();
+    const MAX_SLOTS = 5;
+    const sprite = (id, back, size = 64) => `<div class="${size === 96 ? 'spr96' : 'spr'} pix" style="background-image:url(${ART}sprites/minions/${id}_idle${back ? '_back' : ''}.png)"></div>`;
+    const circle = `<svg class="circle" viewBox="0 0 560 150" aria-hidden="true"><defs><radialGradient id="fl"><stop offset="0" stop-color="#7B4DFF" stop-opacity=".45"/><stop offset="1" stop-color="#7B4DFF" stop-opacity="0"/></radialGradient></defs><ellipse cx="280" cy="75" rx="270" ry="70" fill="url(#fl)"/><g fill="none" stroke="#7B4DFF" stroke-opacity=".7"><ellipse cx="280" cy="75" rx="230" ry="56" stroke-width="2"/><ellipse cx="280" cy="75" rx="200" ry="47" stroke-width="1" stroke-dasharray="6 8"/><ellipse cx="280" cy="75" rx="120" ry="28" stroke-width="2"/><path d="M280 19 L478 92 L82 92 Z M280 131 L478 58 L82 58 Z" stroke-width="1.2" stroke-opacity=".5"/></g></svg>`;
+    function html() {
+      const s = st(), m = D.MINIONS[sel], un = s.minions.includes(m.id), inF = p.formation.indexOf(m.id);
+      const node = D.RNODE[m.node];
+      const rows = D.MINIONS.map((x, i) => {
+        const u = s.minions.includes(x.id), f = p.formation.indexOf(x.id);
+        return `<button class="frow ${i === sel ? 'sel' : ''} ${u ? '' : 'locked'}" data-act="pick" data-arg="${i}"><div class="slot">${sprite(x.id, false)}</div><div class="nm">${u ? x.name : '???'}</div>
+          <div class="state">${f >= 0 ? `<span class="sq"><i>${f + 1}</i></span>편성` : u ? '대기' : '잠김'}</div></button>`;
+      }).join('');
+      const ratio = (r) => r + s.minionRatio;
+      const stat = (lb, r, v) => `<div class="stat"><span class="lb">${lb}</span><div class="sbar"><i style="width:${Math.min(100, ratio(r) * 100)}%"></i></div><span class="pct num">${Math.round(ratio(r) * 100)}%</span><b class="val num">${big(v)}</b></div>`;
+      const slots = Array.from({ length: MAX_SLOTS }, (_, i) => {
+        if (i >= s.minionSlots) return `<div class="fslot lockd"><small>${i === 3 ? '군단 확장 I<br>W200' : '군단 확장 II<br>W800'}</small></div>`;
+        const id = p.formation[i];
+        return id ? `<button class="fslot" data-act="unslot" data-arg="${i}" aria-label="편성 해제"><span class="ix num">${i + 1}</span>${sprite(id, true, 96)}</button>` : `<div class="fslot empty"><span class="ix num">${i + 1}</span></div>`;
+      }).join('');
+      let btn;
+      if (!un) btn = `<button class="btn btn-primary" disabled>잠김</button>`;
+      else if (inF >= 0) btn = `<button class="btn btn-ghost" data-act="toggle">편성 해제</button>`;
+      else btn = `<button class="btn btn-primary" data-act="toggle" ${p.formation.length >= s.minionSlots ? 'disabled' : ''}>${p.formation.length >= s.minionSlots ? '슬롯 가득' : '편성하기'}</button>`;
+      return `<div class="scr">
+        ${head('부하 편성', 'MINION FORMATION', p, `<div class="chip"><span>해금</span><b class="num">${s.minions.length} / 7</b></div>`)}
+        <div class="f-nox">${noxEye(un ? m.nox : '해금 조건을 충족하면 계약할 수 있습니다.')}</div>
+        <div class="hero-art ${un ? '' : 'locked'}">${circle}<img src="${ART}illustration/minions/${m.id}.png" alt=""></div>
+        <div class="nameplate"><div class="ep"><span class="lat">${m.ep.split(' · ')[0]}</span>${m.ep.split(' · ')[1] || ''}</div><h1>${un ? m.name : '봉인된 부하'}</h1></div>
+        <nav class="f-list">${rows}</nav>
+        <aside class="f-info panel nox-top scroll-y" data-keep="finfo">
+          <div class="tags"><span class="tag">${m.role}</span>${m.tags.map((t) => `<span class="tag">${t}</span>`).join('')}<span class="tag">${m.range}</span></div>
+          <p class="lore">${un ? m.lore : '아직 계약하지 않은 부하입니다. NOX 연구 트리에서 해금하십시오.'}</p>
+          <div class="sec"><h4>해금 연구</h4><div style="font-size:30px;color:${un ? 'var(--text)' : 'var(--muted)'}">◆ ${D.BR[node.br].name} › ${node.name}${node.req ? ` · W${node.req}` : ''}${node.br === 'tech' ? ' · 시대 3' : ''} ${un ? '— 해금됨' : ''}</div></div>
+          <div class="sec"><h4>마왕 능력 연동 — 부하는 따로 강화하지 않습니다</h4>${stat('공격력', m.atk, s.atk * ratio(m.atk))}${stat('체력', m.hp, s.hp * ratio(m.hp))}
+            <div class="stat"><span class="lb">공격 속도</span><div></div><span></span><b class="val num">${(m.aspd * (1 + s.minionAspd)).toFixed(2)}/초</b></div></div>
+          <div class="sec"><h4>기술</h4>${m.skills.map(([nm, cd, d, pas]) => `<div class="skill"><div class="sk-ico ${pas ? 'passive' : ''}"><div></div></div><div><b>${nm}</b><span class="cd">${cd}</span><p>${d}</p></div></div>`).join('')}</div>
+        </aside>
+        <footer class="f-foot"><div class="lbl">편성 슬롯<b class="num">${p.formation.length} / ${s.minionSlots}</b> <span class="hint">· 슬롯을 누르면 해제</span></div><div class="slots">${slots}</div>${btn}</footer></div>`;
+    }
+    const handlers = {
+      pick: (i) => { sel = +i; re(); },
+      toggle: () => { const id = D.MINIONS[sel].id; const f = p.formation.slice(); const i = f.indexOf(id); if (i >= 0) f.splice(i, 1); else f.push(id); M.setFormation(p, f); commit(); re(); },
+      unslot: (i) => { const f = p.formation.slice(); f.splice(+i, 1); M.setFormation(p, f); commit(); re(); },
+    };
+    const re = () => mount(html(), handlers, () => { const k = (e) => { if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { sel = (sel + 1) % 7; re(); } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { sel = (sel + 6) % 7; re(); } else if (e.key === 'Enter' && app.stats().minions.includes(D.MINIONS[sel].id)) handlers.toggle(); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); });
+    re();
+  }
+
+  // ───────── 장비 ─────────
+  const STAT_NAME = { atk: '공격력', hp: '체력', aspdPct: '공격 속도', dr: '받는 피해 감소', crit: '치명타 확률', hpPct: '최대 체력', dodge: '회피', dotPct: '지속 피해', minionRatio: '부하 비율', critDmg: '치명타 피해', goldPct: '골드 획득', noxDmg: 'NOX 피해', gemPct: '보석 획득' };
+  const statTxt = (k, v) => (k === 'atk' || k === 'hp' ? '+' + big(v) : '+' + pct(v));
+  // 이 장비를 끼면 전투력이 얼마나 바뀌나
+  function cpDelta(p, key) {
+    const it = p.items[key], cur = p.equip[it.slot];
+    if (cur === key) return 0;
+    const before = M.combatPower(p); p.equip[it.slot] = key; const after = M.combatPower(p);
+    if (cur) p.equip[it.slot] = cur; else delete p.equip[it.slot];
+    return after - before;
+  }
+  function equip() {
+    const p = app.p; let slot = 'weapon', selKey = p.equip.weapon || null;
+    const DOLL = { weapon: [0, 0], helm: [0, 144], armor: [0, 288], gloves: [0, 432], boots: [888, 0], necklace: [888, 144], ring: [888, 288], module: [888, 432] };
+    function html() {
+      const s = app.stats();
+      const doll = D.SLOTS.map((sl) => {
+        const [x, y] = DOLL[sl.id], key = p.equip[sl.id], it = key && p.items[key], lockd = sl.era && p.era < sl.era;
+        return `<button class="eslot ${it ? 'grade-' + it.g : ''} ${slot === sl.id ? 'sel' : ''} ${lockd ? 'lockd' : ''}" style="left:${x}px;top:${y}px" data-act="slot" data-arg="${sl.id}"><img src="${iconSrc(sl.id)}" alt="" style="${it ? '' : 'opacity:.35'}"><span>${lockd ? '시대 2' : sl.name}</span>${it && it.lv ? `<span class="elv">+${it.lv}</span>` : ''}</button>`;
+      }).join('');
+      const list = Object.entries(p.items).filter(([, it]) => it.slot === slot).sort((a, b) => b[1].g - a[1].g || b[1].era - a[1].era || b[1].lv - a[1].lv);
+      const inv = list.map(([k, it]) => {
+        const better = p.equip[slot] !== k && cpDelta(p, k) > 0;
+        return `<button class="icell grade-${it.g} ${p.equip[slot] === k ? 'on' : ''} ${k === selKey ? 'sel' : ''}" data-act="item" data-arg="${k}"><img src="${iconSrc(it.slot)}" alt=""><span class="era">시대${it.era}</span>${it.lv ? `<span class="elv">+${it.lv}</span>` : ''}${it.n ? `<span class="cnt num">×${it.n + 1}</span>` : ''}${better ? '<span class="better">▲</span>' : ''}<span class="pips">${'<i></i>'.repeat(Math.min(6, it.g))}</span></button>`;
+      }).join('');
+      const tabs = D.SLOTS.map((sl) => `<button class="tab ${slot === sl.id ? 'on' : ''}" data-act="slot" data-arg="${sl.id}">${sl.name} <span class="num muted">${Object.values(p.items).filter((it) => it.slot === sl.id).length}</span></button>`).join('');
+      let detail = `<div class="empty-note">아이템을 고르십시오.<br>장비는 <b>소환</b>과 <b>합성</b>으로 얻습니다.</div>`;
+      const it = selKey && p.items[selKey];
+      if (it) {
+        const g = gradeOf(it.g), stt = M.itemStats(it, s.equipPctRaw || 0), curKey = p.equip[it.slot], cur = curKey && curKey !== selKey ? M.itemStats(p.items[curKey], s.equipPctRaw || 0) : null;
+        const lines = Object.entries(stt).map(([k, v]) => { let cmp = ''; if (cur) { const dv = v - (cur[k] || 0); cmp = ` <span class="${dv >= 0 ? 'cmp-up' : 'cmp-dn'} num">${dv >= 0 ? '▲' : '▼'}${k === 'atk' || k === 'hp' ? big(Math.abs(dv)) : pct(Math.abs(dv))}</span>`; } return `<div class="kv"><span>${STAT_NAME[k]}</span><b class="num">${statTxt(k, v)}${cmp}</b></div>`; }).join('');
+        const ec = D.enhanceCost(it), on = curKey === selKey, lockd = it.slot === 'module' && p.era < 2, dcp = on ? 0 : cpDelta(p, selKey);
+        const cpLine = on ? '<span class="cmp-up">장착 중</span>' : `장착하면 전투력 <b class="num ${dcp >= 0 ? 'cmp-up' : 'cmp-dn'}">${dcp >= 0 ? '▲' : '▼'} ${n0(Math.abs(dcp))}</b>`;
+        detail = `<div class="head"><div class="big grade-${it.g}"><img src="${iconSrc(it.slot)}" alt=""></div>
+          <div><div class="gname grade-${it.g}">${g.name} · ${D.SLOT[it.slot].name} · 시대 ${it.era}</div><h2 class="grade-${it.g}">${M.itemName(it)}${it.lv ? ` +${it.lv}` : ''}</h2>
+          <div class="hint">강화 <b class="num" style="color:var(--text)">${it.lv}/${D.ENHANCE_MAX}</b>${it.n ? ` · 여분 <b class="num" style="color:var(--text)">${it.n}</b>개 (합성 재료)` : ''} · ${cpLine}</div></div></div>
+          <div class="lines">${lines}</div>
+          <div class="acts">
+            <button class="btn btn-ghost" data-act="enhance" ${it.lv >= D.ENHANCE_MAX || p.shards < ec ? 'disabled' : ''}>강화 ${shard}<span class="num">${it.lv >= D.ENHANCE_MAX ? '최대' : n0(ec)}</span></button>
+            ${on ? '<button class="btn btn-ghost" data-act="unequip">장착 해제</button>' : `<button class="btn btn-primary" data-act="equipIt" ${lockd ? 'disabled' : ''}>${lockd ? '시대 2에 해금' : '장착하기'}</button>`}
+          </div>`;
+      }
+      const sum = [['공격력', big(s.atk)], ['체력', big(s.hp)], ['공격 속도', s.aspd.toFixed(2) + '/초'], ['치명타', pct(s.crit)], ['치명 피해', pct(s.critDmg, 0)], ['피해 감소', pct(s.dr)]];
+      const canSyn = D.SYNTH.need.some((k, g2) => M.spareOf(p, g2) >= k);
+      return `<div class="scr">
+        ${head('장비', 'EQUIPMENT', p, `<div class="chip">${shard}<b class="num">${n0(p.shards)}</b></div><button class="btn btn-ghost btn-sm" data-act="auto">자동 장착</button><button class="btn btn-ghost btn-sm ${canSyn ? 'glow' : ''}" data-act="synth">합성${canSyn ? ' ●' : ''}</button>`)}
+        <div class="eq-doll"><div class="circle2"></div><div class="ov" style="background-image:url(${ART}sprites/overlord_chibi_idle.png)"></div>${doll}</div>
+        <div class="eq-stats panel">${sum.map(([a, b]) => `<div><span>${a}</span><b class="num">${b}</b></div>`).join('')}</div>
+        <section class="inv panel"><div class="tabs scroll-x" data-keep="etabs">${tabs}</div><div class="inv-grid scroll-y" data-keep="egrid-${slot}">${inv || '<div class="empty-note" style="grid-column:1/-1">이 부위의 장비가 없습니다.</div>'}</div></section>
+        <aside class="idetail panel nox-top grade-${it ? it.g : 0}">${detail}</aside></div>`;
+    }
+    const handlers = {
+      slot: (id) => { slot = id; selKey = p.equip[id] || Object.keys(p.items).find((k) => p.items[k].slot === id) || null; re(); },
+      item: (k) => { selKey = k; re(); },
+      equipIt: () => { M.equipItem(p, selKey); commit(); re(); },
+      unequip: () => { M.unequipSlot(p, p.items[selKey].slot); commit(); re(); },
+      enhance: () => { if (M.enhance(p, selKey)) { commit(); re(); } },
+      auto: () => { const ch = M.autoEquip(p); commit(); toast(ch.length ? `전투력이 오르는 장비로 바꿨습니다: ${ch.map((s2) => D.SLOT[s2].name).join(', ')}` : '이미 가장 강한 장비를 끼고 있습니다.'); selKey = p.equip[slot] || selKey; re(); },
+      synth: () => synthModal(re),
+    };
+    const re = () => mount(html(), handlers);
+    re();
+  }
+
+  // 장비 합성 창
+  function synthModal(after) {
+    const p = app.p, NEED = D.SYNTH.need;
+    const rows = NEED.map((k, g) => {
+      const have = M.spareOf(p, g), ok = have >= k;
+      return `<div class="syn-row">
+        <div class="info"><b><span class="gname grade-${g}">${gradeOf(g).name}</span> <span class="muted">${k}개 →</span> <span class="gname grade-${g + 1}">${gradeOf(g + 1).name}</span></b>
+          <div class="sbar"><i style="width:${Math.min(100, (have / k) * 100)}%;background:var(--g${g + 1})"></i></div><small class="num">여분 ${n0(have)}개${ok ? ` · ${Math.floor(have / k)}번 합성 가능` : ''}</small></div>
+        <button class="btn btn-ghost btn-sm" data-act="one" data-arg="${g}" ${ok ? '' : 'disabled'}>1번</button>
+        <button class="btn btn-ghost btn-sm" data-act="all" data-arg="${g}" ${ok ? '' : 'disabled'}>모두</button>
+        <button class="btn btn-ghost btn-sm" data-act="dis" data-arg="${g}" ${have ? '' : 'disabled'}>분해</button></div>`;
+    }).join('');
+    const anyOk = NEED.some((k, g) => M.spareOf(p, g) >= k);
+    const done = (res) => {
+      closeModal(); if (!res.length) return;
+      gained(); after();
+      const best = Math.max(...res.map((r) => r.g));
+      showCards(res, best >= 5 ? '신화 등급 합성 성공. 압도적입니다, 마왕님.' : best >= 4 ? '전설 등급을 만들어 냈습니다.' : `${res.length}번 합성했습니다.`, after);
+    };
+    modal(`<div class="dlg panel nox-top"><h2>장비 합성</h2>
+      <p class="hint">같은 장비를 또 얻으면 <b>여분</b>으로 쌓입니다. 같은 등급 여분을 모아 한 등급 위 장비를 만듭니다 (부위는 무작위, 시대는 재료 중 가장 높은 시대). 쓰지 않을 여분은 <b>분해</b>해서 강화 조각으로 바꿀 수 있습니다.</p>
+      <div class="syn-list">${rows}</div>
+      <div class="acts"><button class="btn btn-primary" data-act="chain" ${anyOk ? '' : 'disabled'}>신화까지 한 번에 합성</button><button class="btn btn-ghost" data-act="close">닫기</button></div></div>`, {
+      close: () => closeModal(),
+      one: (g) => done([M.synth(p, +g)].filter(Boolean)),
+      all: (g) => done(M.synthAll(p, +g)),
+      chain: () => done(M.synthAll(p, 0, NEED.length - 1)),
+      dis: (g) => {
+        const n = M.spareOf(p, +g), gain = n * D.DUP_SHARDS[+g];
+        modal(`<div class="dlg panel"><h2>분해할까요?</h2><p class="muted" style="font-size:30px;line-height:1.5"><span class="gname grade-${g}">${gradeOf(+g).name}</span> 여분 <b class="num">${n0(n)}</b>개를 강화 조각 <b class="num">${n0(gain)}</b>개로 바꿉니다. 가지고 있는 장비(1개째)와 장착한 장비는 그대로 남습니다.</p>
+          <div class="acts"><button class="btn btn-danger" data-act="yes">분해하기</button><button class="btn btn-ghost" data-act="no">취소</button></div></div>`,
+        { no: () => synthModal(after), close: () => synthModal(after), yes: () => { const r = M.dismantle(p, +g); app.save(); toast(`강화 조각 +${n0(r.gain)}`); after(); synthModal(after); } });
+      },
+    });
+  }
+
+  // ───────── 소환 (가챠) ─────────
+  function gacha(tab = 'equip') {
+    const p = app.p;
+    function html() {
+      const b = p.gacha[tab], lv = Math.min(D.GACHA.maxLevel, b.lv);
+      const show = tab === 'equip' ? D.SLOTS.slice(0, 8).map((s, i) => `<div class="grade-${[1, 2, 4, 3, 5, 2, 1, 6][i]}"><img src="${iconSrc(s.id)}" alt=""></div>`).join('') + `<div class="grade-4"><img src="${iconSrc('weapon')}" alt=""></div>`
+        : D.FAMILIARS.slice(0, 9).map((f, i) => `<div class="grade-${[1, 2, 4, 3, 5, 2, 1, 6, 3][i]}">${spr2(famSrc(f.id))}</div>`).join('');
+      const rates = D.RATES.map((row, i) => `<tr class="${i + 1 === lv ? 'cur' : ''}"><td>Lv.${i + 1}</td>${row.map((v) => `<td class="num ${v ? '' : 'z'}">${v ? v + '%' : '–'}</td>`).join('')}</tr>`).join('');
+      return `<div class="scr">
+        ${head('소환', 'SUMMON', p, `<button class="tab ${tab === 'equip' ? 'on' : ''}" data-act="tab" data-arg="equip">장비 소환</button><button class="tab ${tab === 'fam' ? 'on' : ''}" data-act="tab" data-arg="fam">사역마 소환</button>`)}
+        <section class="g-banner panel"><div class="bg"></div>
+          <div class="k">${tab === 'equip' ? 'ARMORY OF THE ABYSS' : 'CONTRACT OF FAMILIARS'}</div>
+          <h2>${tab === 'equip' ? '심연의 무기고' : '사역마 계약'}</h2>
+          <p>${tab === 'equip' ? `현재 시대(${p.era}) 이하의 장비가 나옵니다. 같은 장비는 여분이 되어 합성 재료로 쓰입니다.${p.settings.autoEquip !== false ? ' 더 강한 장비는 자동으로 장착합니다.' : ''}` : '현재 시대의 사역마가 나옵니다. 같은 사역마는 경험치가 되어 레벨이 오릅니다.'}</p>
+          <div class="g-show">${show}</div>
+          <div class="g-lv"><div class="top"><span class="muted">소환 레벨</span><b class="num">Lv.${lv}${lv >= D.GACHA.maxLevel ? ' MAX' : ''}</b></div>
+            <div class="bar"><i style="width:${lv >= D.GACHA.maxLevel ? 100 : b.count}%"></i></div>
+            <div class="hint">${lv >= D.GACHA.maxLevel ? '최고 레벨' : `다음 레벨까지 <b class="num">${D.GACHA.perLevel - b.count}</b>회 · 레벨이 오르면 높은 등급 확률이 늘어납니다.`} · 누적 <span class="num">${n0(b.total)}</span>회</div></div>
+          <div class="g-acts">
+            <button class="btn btn-ghost" data-act="pull" data-arg="1" ${p.gems < D.GACHA.cost1 ? 'disabled' : ''}>1회 소환<small>${gem}<span class="num">${D.GACHA.cost1}</span></small></button>
+            <button class="btn btn-primary" data-act="pull" data-arg="10" ${p.gems < D.GACHA.cost10 ? 'disabled' : ''}>10회 소환<small>${gem}<span class="num">${n0(D.GACHA.cost10)}</span></small></button>
+          </div>
+        </section>
+        <aside class="g-rates panel scroll-y"><h3 class="hint">등급별 확률 (소환 레벨별) · 공개된 그대로 적용</h3>
+          <table><thead><tr><th>레벨</th>${D.GRADES.map((g) => `<th style="color:${g.color}">${g.name}</th>`).join('')}</tr></thead><tbody>${rates}</tbody></table></aside>
+      </div>`;
+    }
+    const handlers = {
+      tab: (t) => { tab = t; re(); },
+      pull: (n) => {
+        const res = M.pull(p, tab, +n); if (!res) { toast('보석이 부족합니다.', true); return; }
+        if (tab === 'equip') gained();
+        else { if (!p.famEquip.length) { const k = Object.keys(p.familiars)[0]; if (k) M.toggleFamiliar(p, k); } commit(); }
+        re();
+        const best = Math.max(...res.map((r) => r.g));
+        showCards(res, best >= 4 ? '고등급 반응 감지. 훌륭합니다, 마왕님.' : best >= 2 ? '쓸 만한 결과입니다.' : '연산 결과를 정리했습니다.', re);
+      },
+    };
+    const re = () => mount(html(), handlers);
+    re();
+  }
+
+  // ───────── 사역마 ─────────
+  function familiar() {
+    const p = app.p; let selKey = p.famEquip[0] || Object.keys(p.familiars)[0] || null;
+    function html() {
+      const s = app.stats();
+      const keys = Object.keys(p.familiars).sort((a, b) => p.familiars[b].g - p.familiars[a].g || p.familiars[b].lv - p.familiars[a].lv);
+      const eq = Array.from({ length: Math.max(2, s.famSlots) }, (_, i) => {
+        if (i >= s.famSlots) return `<div class="fcell" style="opacity:.5"><small class="hint" style="text-align:center;font-size:20px">이중 계약<br>연구 필요</small></div>`;
+        const k = p.famEquip[i], f = k && p.familiars[k];
+        return f ? `<button class="fcell grade-${f.g}" data-act="sel" data-arg="${k}">${spr2(famSrc(f.id))}<span class="flv num">Lv${f.lv}</span></button>` : '<div class="fcell"><span class="muted" style="font-size:56px">+</span></div>';
+      }).join('');
+      const grid = keys.map((k) => { const f = p.familiars[k]; return `<button class="fcell grade-${f.g} ${p.famEquip.includes(k) ? 'on' : ''} ${k === selKey ? 'sel' : ''}" data-act="sel" data-arg="${k}">${spr2(famSrc(f.id))}<span class="flv num">Lv${f.lv}</span></button>`; }).join('');
+      const owned = new Set(keys.map((k) => p.familiars[k].id));
+      let det = '<div class="empty-note">사역마가 없습니다.<br><b>소환</b>에서 사역마와 계약하십시오.</div>';
+      const f = selKey && p.familiars[selKey];
+      if (f) {
+        const def = D.FAMILIAR[f.id], g = gradeOf(f.g), pow = D.famPower(f) * (1 + (s.famPctRaw || 0)), maxLv = D.famMaxLv(f.g), on = p.famEquip.includes(selKey);
+        det = `<div class="head"><div class="big grade-${f.g}">${spr2(famSrc(f.id), 'big')}</div><div><div class="gname grade-${f.g}">${g.name} · ${def.role} · 시대 ${def.era}</div><h2 class="grade-${f.g}">${def.name}</h2></div></div>
+          <div class="desc">${def.desc}</div>
+          <div class="kv"><span>등급·레벨 배율</span><b class="num">×${pow.toFixed(2)}</b></div>
+          <div class="kv"><span>레벨</span><b class="num">${f.lv} / ${maxLv}</b></div>
+          <div><div class="sbar"><i style="width:${f.lv >= maxLv ? 100 : (f.exp / D.famExpNeed(f.lv)) * 100}%;background:var(--secondary)"></i></div><div class="hint" style="margin-top:8px">${f.lv >= maxLv ? '최대 레벨' : `경험치 ${f.exp} / ${D.famExpNeed(f.lv)} · 같은 사역마를 또 뽑으면 경험치가 됩니다.`}</div></div>
+          <div class="acts">${on ? '<button class="btn btn-ghost" data-act="toggle">장착 해제</button>' : '<button class="btn btn-primary" data-act="toggle">장착하기</button>'}</div>`;
+      }
+      return `<div class="scr">${head('사역마', 'FAMILIARS', p, `<div class="chip"><span>도감</span><b class="num">${owned.size} / ${D.FAMILIARS.length}</b></div>`)}
+        <section class="panel fam-panel">
+          <h4 class="hint">장착 슬롯 ${p.famEquip.length} / ${s.famSlots}</h4><div class="fam-equip">${eq}</div>
+          <div class="scroll-y" data-keep="famgrid"><div class="fam-grid">${grid}</div>
+            <h4 class="hint" style="margin:22px 0 12px">아직 계약하지 않은 사역마</h4><div class="fam-grid">${D.FAMILIARS.filter((d) => !owned.has(d.id)).map((d) => `<div class="fcell"><div class="sprite2 silh" style="background-image:url(${famSrc(d.id)})"></div><span class="flv hint">${d.era > p.era ? '시대' + d.era : ''}</span></div>`).join('')}</div></div>
+        </section>
+        <aside class="idetail fdet panel nox-top scroll-y grade-${f ? f.g : 0}">${det}</aside></div>`;
+    }
+    const handlers = { sel: (k) => { selKey = k; re(); }, toggle: () => { M.toggleFamiliar(p, selKey); commit(); re(); } };
+    const re = () => mount(html(), handlers);
+    re();
+  }
+
+  // ───────── 탈것 ─────────
+  function mountScr() {
+    const p = app.p; let sel = p.mountEquip || D.MOUNTS[0].id;
+    function html() {
+      const slotOk = M.lvOf(p, 't3') > 0;
+      const cards = D.MOUNTS.map((m) => {
+        const lv = p.mounts[m.id], avail = slotOk && p.era >= m.era;
+        return `<button class="mcard ${sel === m.id ? 'sel' : ''} ${lv ? '' : 'locked'}" data-act="sel" data-arg="${m.id}"><div class="mount-spr sm" style="background-image:url(${mountSrc(m.id)})"></div><span><b>${lv || avail ? m.name : '???'}</b><small>시대 ${m.era}${lv ? ` · Lv.${lv}` : ''}</small></span>${p.mountEquip === m.id ? '<span class="on">탑승 중</span>' : ''}</button>`;
+      }).join('');
+      const m = D.MOUNT[sel], lv = p.mounts[sel], avail = slotOk && p.era >= m.era;
+      let act;
+      if (!slotOk) act = `<button class="btn btn-primary" disabled>연구 「마력 엔진」 필요</button>`;
+      else if (!avail) act = `<button class="btn btn-primary" disabled>시대 ${m.era}에 해금</button>`;
+      else if (!lv) { const c = D.mountUnlockCost(m); act = `<button class="btn btn-primary" data-act="buy" ${p.gold < c ? 'disabled' : ''}>제작 ${coin}<span class="num">${big(c)}</span></button>`; }
+      else if (lv >= D.MOUNT_MAX) act = '<button class="btn btn-primary" disabled>최대 레벨</button>';
+      else { const c = D.mountLvCost(m, lv); act = `<button class="btn btn-primary" data-act="up" ${p.gold < c ? 'disabled' : ''}>레벨업 ${coin}<span class="num">${big(c)}</span></button>`; }
+      return `<div class="scr">${head('탈것', 'MOUNTS', p)}
+        <div class="mlist">${cards}</div>
+        <aside class="idetail mdet panel nox-top">
+          <div class="m-stage"><div class="mount-spr" style="background-image:url(${mountSrc(m.id)});${lv ? '' : 'filter:brightness(0) drop-shadow(0 0 2px #5A33B5)'}"></div></div>
+          <div class="hint">${m.role} · 시대 ${m.era}</div><h2 style="color:var(--text)">${m.name}${lv ? ` <span class="num" style="font-size:36px">Lv.${lv}</span>` : ''}</h2>
+          <div class="kv"><span>현재 효과</span><b>${lv ? m.desc(lv) : '–'}</b></div>
+          <div class="kv"><span>다음 레벨</span><b>${lv && lv < D.MOUNT_MAX ? m.desc(lv + 1) : m.desc(1)}</b></div>
+          <div class="acts">${lv ? `<button class="btn btn-ghost" data-act="ride">${p.mountEquip === m.id ? '내리기' : '탑승하기'}</button>` : ''}${act}</div>
+        </aside>
+        <p class="hint m-hint">탈것 슬롯은 1칸입니다. 마왕이 탈것에 올라 전장에 나서며, 레벨은 골드로 올립니다 (최대 ${D.MOUNT_MAX}).</p></div>`;
+    }
+    const handlers = {
+      sel: (id) => { sel = id; re(); },
+      buy: () => { if (M.buyMount(p, sel)) { commit(); toast(`${D.MOUNT[sel].name} 제작 완료`); re(); } },
+      up: () => { if (M.upgradeMount(p, sel)) { commit(); re(); } },
+      ride: () => { p.mountEquip = p.mountEquip === sel ? null : sel; commit(); re(); },
+    };
+    const re = () => mount(html(), handlers);
+    re();
+  }
+
+  // ───────── 정산 ─────────
+  function result(run, reward, newBest, st) {
+    const p = app.p;
+    const topRace = Object.entries(run.raceKills).sort((a, b) => b[1] - a[1])[0];
+    const raceName = topRace ? (D.RACES[topRace[0]] ? D.RACES[topRace[0]].name : '성수') + ` · ${n0(topRace[1])}` : '–';
+    const retreat = run.reason === 'retreat';
+    const nox = retreat ? '전략적 후퇴입니다. 회수한 재화로 다시 강해집시다.' : run.wave >= 100 && run.wave === p.bestWave ? '새로운 기록입니다. 용사단의 패턴을 더 분석했습니다.' : pick(D.NOX.over);
+    mount(`<div class="scr result ${retreat ? 'retreat' : ''}">
+      <div class="res-head"><div class="k">${retreat ? 'RETREAT' : 'CASTLE FALLEN'}</div><h1>${retreat ? '후퇴' : '마왕성 함락'}</h1>${newBest ? '<span class="best">최고 기록 갱신</span>' : ''}</div>
+      <div class="res-body">
+        <section class="panel nox-top"><h3>획득 보상</h3>
+          <div class="rewards"><div class="reward">${coin}<span class="num">${big(reward.gold)}</span></div><div class="reward">${gem}<span class="num">${big(reward.gems)}</span></div></div>
+          <div class="kv"><span>보유</span><b class="num">${coin} ${big(p.gold)} &nbsp; ${gem} ${big(p.gems)}</b></div>
+        </section>
+        <section class="panel"><h3>전투 기록</h3>
+          <div class="kv"><span>도달 웨이브</span><b class="num">${n0(run.wave)}</b></div>
+          <div class="kv"><span>최고 기록</span><b class="num">${n0(p.bestWave)}</b></div>
+          <div class="kv"><span>처치 일반 / 엘리트 / 보스</span><b class="num">${n0(run.kills.normal)} / ${n0(run.kills.elite)} / ${n0(run.kills.boss)}</b></div>
+          <div class="kv"><span>가장 많이 처치한 종족</span><b>${raceName}</b></div>
+          <div class="kv"><span>마지막 생존 적</span><b class="num" style="color:${run.alive > D.BAL.aliveLimit ? 'var(--danger)' : 'inherit'}">${n0(run.alive)}</b></div>
+          <div class="kv"><span>전투 시간 (게임 기준)</span><b class="num">${Math.floor(run.time / 60)}분 ${Math.floor(run.time % 60)}초</b></div>
+          <div class="kv"><span>전투력</span><b class="num">${n0(M.combatPower(p))}</b></div>
+        </section>
+      </div>
+      <div class="res-nox">${noxEye(nox)}</div>
+      <div class="res-acts"><button class="btn btn-ghost" data-act="menu">메뉴로</button><button class="btn btn-ghost" data-act="research">연구하기</button><button class="btn btn-primary" data-act="retry">다시 출격</button></div>
+    </div>`, { menu: () => app.go('lobby'), retry: () => app.startBattle(), research: () => app.go('research') },
+    () => { const k = (e) => { if (e.key === 'Enter') app.startBattle(); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); });
+  }
+
+  // ───────── 전투 HUD ─────────
+  const SPEEDS = [1, 2, 3, 5];
+  const hud = {
+    el: null, last: {}, noxT: 0,
+    build(st) {
+      const el = $('#hud'); this.el = el; this.last = {}; this.noxT = 0;
+      el.innerHTML = `
+        <div class="h-wave"><div class="w"><small>WAVE</small><span class="num" id="hW">1</span></div><div class="wbar"><i id="hWb"></i></div><div class="sub"><div id="hT" class="num"></div><div>시대 ${st.era} · 최고 <b class="num" id="hBest"></b></div></div></div>
+        <div class="h-wallet"><div class="row">${coin}<b class="num" id="hG"></b></div><div class="row">${gem}<b class="num" id="hGe"></b></div><div class="exp">이번 출격 <span class="num" id="hExp"></span></div></div>
+        <div class="h-boss hidden" id="hBoss"><div class="nm"><i class="crown"></i><span id="hBn"></span></div><div class="bar"><i id="hBb"></i><b class="num" id="hBh"></b></div></div>
+        <div class="h-nox off" id="hNox">${noxEye('', 'hNoxL')}</div>
+        <div class="h-alive" id="hA"><div class="lb">생존 적 · 1,000 넘으면 함락</div><div class="n"><span id="hAn">0</span><small> / 1,000</small></div><div class="meter"><i id="hAm"></i></div></div>
+        <div class="h-kills"><div>일반<b class="num" id="hK0">0</b></div><div style="color:var(--caution)">▲ 엘리트<b class="num" id="hK1">0</b></div><div style="color:#FFD7DB">♛ 보스<b class="num" id="hK2">0</b></div></div>
+        <div class="real-speed" id="hReal"></div>
+        <div class="h-ctrl pe"><button class="sp" data-hud="pause" aria-label="일시정지">❚❚</button>${SPEEDS.map((s) => `<button class="sp" data-hud="speed" data-arg="${s}">×${s}</button>`).join('')}<button class="sp wide" data-hud="next">다음<br>웨이브</button><button class="sp wide" data-hud="menu">≡ 메뉴</button></div>
+        <div class="pause-veil hidden pe" id="hPause" data-hud="pause">일시정지</div>`;
+      el.onclick = (e) => { const b = e.target.closest('[data-hud]'); if (!b || b.disabled) return; app.hudAction(b.dataset.hud, b.dataset.arg); };
+      el.classList.remove('hidden');
+      this.setSpeed(app.speed, app.paused, st.speedMax);
+    },
+    hide() { $('#hud').classList.add('hidden'); },
+    setSpeed(speed, paused, max) {
+      for (const b of $$('.sp', this.el)) {
+        if (b.dataset.hud === 'pause') { b.classList.toggle('on', paused); continue; }
+        if (b.dataset.hud !== 'speed') continue;
+        const s = +b.dataset.arg, lock = s > max;
+        b.disabled = lock; b.classList.toggle('on', !paused && s === speed);
+        b.innerHTML = lock ? `×${s}<span class="lk">${s === 3 ? 'W100' : 'W1000'}</span>` : `×${s}`;
+      }
+      $('#hPause', this.el).classList.toggle('hidden', !paused);
+    },
+    nox(key, name) {
+      const lines = D.NOX[key]; if (!lines) return;
+      $('#hNoxL span', this.el).textContent = pick(lines).replace('{name}', name || '');
+      $('#hNox', this.el).classList.remove('off'); this.noxT = 3;
+    },
+    set(id, v) { if (this.last[id] !== v) { this.last[id] = v; $('#' + id, this.el).textContent = v; } },
+    update(b, realDt, realSpeed, p, expReward) {
+      if (!this.el) return;
+      this.set('hW', n0(b.wave)); this.set('hBest', n0(Math.max(p.bestWave, b.wave)));
+      const left = Math.max(0, D.BAL.waveTime * D.BAL.spawnFrac - b.waveT);
+      this.set('hT', `남은 출현 ${b.queue.length} · ${left.toFixed(0)}초`);
+      $('#hWb', this.el).style.width = Math.min(100, (b.waveT / b.waveLen) * 100) + '%';
+      this.set('hG', big(p.gold)); this.set('hGe', big(p.gems)); this.set('hExp', `+${big(expReward.gold)}G · +${big(expReward.gems)}💎`);
+      this.set('hAn', n0(b.alive)); $('#hAm', this.el).style.width = Math.min(100, b.alive / 10) + '%';
+      const cls = b.alive >= 900 ? 'danger' : b.alive >= 700 ? 'caution' : '';
+      if (this.last.cls !== cls) { this.last.cls = cls; $('#hA', this.el).className = 'h-alive ' + cls; }
+      this.set('hK0', n0(b.kills.normal)); this.set('hK1', n0(b.kills.elite)); this.set('hK2', n0(b.kills.boss));
+      const boss = b.boss && !b.boss.dead ? b.boss : null;
+      $('#hBoss', this.el).classList.toggle('hidden', !boss);
+      if (boss) { this.set('hBn', boss.name); $('#hBb', this.el).style.width = (100 * Math.max(0, boss.hp) / boss.maxHp).toFixed(1) + '%'; this.set('hBh', big(Math.max(0, boss.hp))); }
+      this.set('hReal', typeof realSpeed === 'string' ? realSpeed : realSpeed ? `실제 ×${realSpeed.toFixed(1)} (기기 성능 제한)` : '');
+      if (this.noxT > 0) { this.noxT -= realDt; if (this.noxT <= 0) $('#hNox', this.el).classList.add('off'); }
+    },
+  };
+
+  // ───────── 모달 ─────────
+  function modal(html, handlers) {
+    const m = $('#modal'); m.innerHTML = html; m.classList.remove('hidden');
+    m.onclick = (e) => { const el = e.target.closest('[data-act]'); if (!el) { if (e.target === m && handlers.close) handlers.close(); return; } if (el.disabled) return; if (handlers[el.dataset.act]) handlers[el.dataset.act](el.dataset.arg, el); };
+  }
+  function closeModal() { const m = $('#modal'); m.classList.add('hidden'); m.innerHTML = ''; }
+  const modalOpen = () => !$('#modal').classList.contains('hidden');
+  function pauseMenu(onResume, onRetreat) {
+    const b = app.battle;
+    modal(`<div class="dlg panel nox-top"><h2>일시정지</h2>
+      <div class="hint">웨이브 <b class="num" style="color:var(--text)">${n0(b.wave)}</b> · 생존 적 <b class="num" style="color:var(--text)">${n0(b.alive)}</b> · 처치 <b class="num" style="color:var(--text)">${n0(b.kills.normal + b.kills.elite + b.kills.boss)}</b></div>
+      <div class="acts"><button class="btn btn-primary" data-act="resume">계속하기</button><button class="btn btn-ghost" data-act="settings">설정</button><button class="btn btn-danger" data-act="retreat">후퇴 (지금까지 보상으로 정산)</button></div>
+      <div class="hint kbd-only"><kbd>Space</kbd> 일시정지 · <kbd>1</kbd>–<kbd>4</kbd> 배속 · <kbd>N</kbd> 다음 웨이브 · <kbd>Esc</kbd> 메뉴</div></div>`,
+    { resume: () => { closeModal(); onResume(); }, close: () => { closeModal(); onResume(); }, settings: () => settingsModal(() => pauseMenu(onResume, onRetreat)), retreat: () => { closeModal(); onRetreat(); } });
+  }
+  function settingsModal(back) {
+    const s = app.p.settings;
+    const tg = (k, label, desc) => `<div class="toggle ${s[k] !== false ? 'on' : ''}" data-act="tg" data-arg="${k}"><div><div>${label}</div><div class="hint">${desc}</div></div><i class="sw"></i></div>`;
+    modal(`<div class="dlg panel nox-top"><h2>설정</h2>
+      ${tg('autoEquip', '자동 장착', '장비를 얻으면 전투력이 오르는 장비로 자동으로 바꿔 낍니다.')}
+      ${tg('bgRun', '백그라운드 진행', '창을 내리거나 다른 탭을 봐도 전투가 계속됩니다. 휴대폰은 돌아오면 밀린 만큼 계산합니다.')}
+      ${tg('fast', '빠른 진행', '필드에 적이 없으면 다음 적을 바로 부릅니다.')}
+      ${tg('dmgNumbers', '피해 숫자 표시', '적에게 준 피해를 숫자로 띄웁니다.')}
+      ${tg('reduceMotion', '움직임 줄이기', '화면 흔들림을 끕니다.')}
+      <div class="acts"><button class="btn btn-primary" data-act="close">닫기</button><button class="btn btn-ghost" data-act="data">저장 데이터 내보내기 · 불러오기</button><button class="btn btn-danger" data-act="reset">저장 데이터 초기화</button></div></div>`,
+    {
+      data: () => dataModal(() => settingsModal(back)),
+      tg: (k) => { s[k] = s[k] === false; app.save(); app.applySettings(); if (k === 'autoEquip' && s[k]) { const ch = M.autoEquip(app.p); if (ch.length) { commit(); toast(`자동 장착: ${ch.map((x) => D.SLOT[x].name).join(', ')}`); } } settingsModal(back); },
+      close: () => { closeModal(); if (back) back(); },
+      reset: () => modal(`<div class="dlg panel"><h2>초기화할까요?</h2><p class="muted" style="font-size:30px">골드, 보석, 연구, 장비, 사역마, 기록이 모두 사라집니다. 직전 데이터는 백업 한 칸에 남습니다.</p><div class="acts"><button class="btn btn-ghost" data-act="no">취소</button><button class="btn btn-danger" data-act="yes">모두 지우기</button></div></div>`,
+        { no: () => settingsModal(back), yes: () => { app.resetSave(); closeModal(); } }),
+    });
+  }
+
+  // ───────── 저장 데이터 (다른 기기로 옮기기) ─────────
+  const when = (t) => (t ? new Date(t).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' }) : '날짜 모름');
+  const summary = (q) => `W${n0(q.bestWave)} · 출격 ${n0(q.runs)} · 시대 ${q.era}<br>${coin} ${big(q.gold)} · ${gem} ${big(q.gems)}`;
+  function dataModal(back) {
+    const p = app.p, locked = !!app.battle, dis = locked ? 'disabled' : '', bk = M.backupInfo();
+    let code = '';
+    const tryImport = async (text) => {
+      try { const r = await M.importCode(text); confirmImport(r.profile, r.at, ['불러올까요?', '불러올 데이터', '불러오기'], () => { M.replaceProfile(r.profile); app.loadProfile(r.profile); toast('저장 데이터를 불러왔습니다. 이전 데이터는 백업에 보관했습니다.'); }); }
+      catch (e) { toast(e.message, true); }
+    };
+    function confirmImport(q, at, [title, label, verb], doIt) {
+      modal(`<div class="dlg panel nox-top"><h2>${title}</h2>
+        <p class="hint">지금 이 기기의 데이터가 아래 데이터로 바뀝니다. 지금 데이터는 백업으로 한 칸 보관되어 되돌릴 수 있습니다.</p>
+        <div class="kv"><span>지금 데이터</span><b>${summary(app.p)}</b></div>
+        <div class="kv"><span>${label}<br><small class="hint">${when(at)}</small></span><b>${summary(q)}</b></div>
+        ${q.bestWave < app.p.bestWave ? '<p class="hint" style="color:var(--caution)">불러올 데이터의 최고 기록이 지금보다 낮습니다.</p>' : ''}
+        <div class="acts"><button class="btn btn-danger" data-act="yes">${verb}</button><button class="btn btn-ghost" data-act="no">취소</button></div></div>`,
+      { no: () => dataModal(back), close: () => dataModal(back), yes: () => { closeModal(); doIt(); } });
+    }
+    modal(`<div class="dlg panel nox-top"><h2>저장 데이터</h2>
+      <p class="hint">진행은 이 기기(브라우저)에 저장됩니다. 다른 PC나 휴대폰에서 이어 하려면 여기서 내보낸 <b>저장 코드</b>나 <b>저장 파일</b>을 그 기기에서 불러오세요.</p>
+      <div class="kv"><span>지금 데이터</span><b>${summary(p)}</b></div>
+      <h4 class="sub-t">내보내기</h4>
+      <textarea id="exCode" class="code" rows="3" readonly>저장 코드를 만드는 중…</textarea>
+      <div class="row2"><button class="btn btn-ghost" data-act="copy">코드 복사</button><button class="btn btn-ghost" data-act="file">파일로 저장</button></div>
+      <h4 class="sub-t">불러오기</h4>
+      ${locked ? '<p class="hint" style="color:var(--caution)">전투 중에는 불러올 수 없습니다. 후퇴하거나 전투가 끝난 뒤 불러오세요.</p>' : ''}
+      <textarea id="imCode" class="code" rows="3" placeholder="TLO1: 로 시작하는 저장 코드를 붙여 넣으세요" ${dis}></textarea>
+      <div class="row2"><button class="btn btn-ghost" data-act="paste" ${dis}>코드로 불러오기</button><button class="btn btn-ghost" data-act="pick" ${dis}>파일에서 불러오기</button></div>
+      <input type="file" id="imFile" accept=".tlo,.txt,.json,text/plain,application/json" hidden>
+      ${bk ? `<div class="kv"><span>백업 <small class="hint">· ${when(bk.at)}</small><br><small class="hint">${summary(bk.profile)}</small></span><button class="btn btn-ghost btn-sm" data-act="restore" ${dis}>되돌리기</button></div>` : ''}
+      <div class="acts"><button class="btn btn-primary" data-act="close">닫기</button></div></div>`,
+    {
+      close: () => { closeModal(); if (back) back(); },
+      copy: async () => {
+        if (!code) return;
+        try { await navigator.clipboard.writeText(code); toast('저장 코드를 복사했습니다. 다른 기기의 「코드로 불러오기」에 붙여 넣으세요.'); }
+        catch (e) { const t = $('#exCode'); t.focus(); t.select(); const ok = document.execCommand && document.execCommand('copy'); toast(ok ? '저장 코드를 복사했습니다.' : '자동 복사가 안 됩니다. 코드를 길게 눌러 직접 복사하세요.', !ok); }
+      },
+      file: () => {
+        if (!code) return;
+        const d = new Date(), ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([code], { type: 'text/plain' }));
+        a.download = `마왕성_저장_W${p.bestWave}_${ymd}.tlo`; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000); toast('저장 파일을 내려받았습니다.');
+      },
+      paste: () => tryImport($('#imCode').value),
+      pick: () => $('#imFile').click(),
+      restore: () => confirmImport(bk.profile, bk.at, ['백업으로 되돌릴까요?', '백업 데이터', '되돌리기'], () => { const q = M.restoreBackup(); if (q) { app.loadProfile(q); toast('백업 데이터로 되돌렸습니다.'); } }),
+    });
+    $('#imFile').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; if (f.size > 5e6) { toast('파일이 너무 큽니다.', true); return; } tryImport(await f.text()); };
+    M.exportCode(p).then((c) => { code = c; const t = $('#exCode'); if (t) t.value = c; }).catch(() => toast('저장 코드를 만들지 못했습니다.', true));
+  }
+
+  function go(name, arg) {
+    hud.hide(); closeModal();
+    lastCP = M.combatPower(app.p);
+    ({ lobby, research, formation, equip, gacha, familiar, mount: mountScr }[name] || lobby)(arg);
+  }
+
+  T.UI = { init(a) { app = a; screenEl = $('#screen'); }, go, clear, result, hud, pauseMenu, settingsModal, dataModal, closeModal, modalOpen, toast, SPEEDS };
+})(window.TLO = window.TLO || {});

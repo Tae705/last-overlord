@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0E0B14">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="마왕성">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<title>THE LAST OVERLORD — 마왕성 최후의 방어전</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Chakra+Petch:wght@500;600;700&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/game.css">
+</head>
+<body>
+<div id="stage">
+  <canvas id="field" width="1080" height="1920"></canvas>
+  <div id="hud" class="hidden"></div>
+  <div id="screen"></div>
+  <div id="modal" class="hidden"></div>
+  <div id="toast"></div>
+  <div id="loading"><div class="ld-title">THE LAST OVERLORD</div><div class="ld-bar"><i id="ldBar"></i></div><div class="ld-tx">NOX 연산 준비 중…</div></div>
+</div>
+<script>window.onerror=function(m,s,l){var t=document.getElementById('toast');if(t){var d=document.createElement('div');d.className='bad';d.textContent='오류: '+m+' ('+(s||'').split('/').pop()+':'+l+')';t.appendChild(d);}};</script>
+<script src="js/data.js"></script>
+<script src="js/meta.js"></script>
+<script src="js/sim.js"></script>
+<script src="js/render.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

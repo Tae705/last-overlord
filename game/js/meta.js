@@ -1,0 +1,324 @@
+// 영구 성장: 저장, 능력치 계산, 연구, 가챠, 장비, 사역마, 탈것, 정산
+(function (T) {
+  'use strict';
+  const D = T.DATA;
+  let SAVE_KEY = 'tlo_save'; const SAVE_VERSION = 1;
+  const setKey = (k) => { SAVE_KEY = k; };
+
+  function newProfile() {
+    return {
+      v: SAVE_VERSION, gold: 0, gems: D.BAL.startGems, shards: 0, bestWave: 0, runs: 0, era: 1,
+      research: { core: 1 }, formation: [], equip: {}, items: {}, familiars: {}, famEquip: [],
+      mounts: {}, mountEquip: null,
+      gacha: { equip: { lv: 1, count: 0, total: 0 }, fam: { lv: 1, count: 0, total: 0 } },
+      speed: 1, record: { normal: 0, elite: 0, boss: 0, race: {} }, settings: { reduceMotion: false, dmgNumbers: true, fast: true, bgRun: true, autoEquip: true },
+      seen: {},
+    };
+  }
+  function migrate(p) {
+    const base = newProfile();
+    for (const k of Object.keys(base)) if (p[k] === undefined) p[k] = base[k];
+    p.settings = { ...base.settings, ...p.settings };
+    p.v = SAVE_VERSION;
+    return p;
+  }
+  function load() {
+    try { const s = localStorage.getItem(SAVE_KEY); if (s) return migrate(JSON.parse(s)); } catch (e) { console.warn('저장 데이터 읽기 실패', e); }
+    return newProfile();
+  }
+  function save(p) { try { localStorage.setItem(SAVE_KEY, JSON.stringify(p)); } catch (e) { console.warn('저장 실패', e); } }
+  function reset() { backup(); localStorage.removeItem(SAVE_KEY); }
+
+  // ───────── 내보내기 · 불러오기 (다른 기기로 옮기기) ─────────
+  // 저장 코드: "TLO1:" + base64url(gzip(JSON)) + ":" + 검사값.  압축을 못 하는 브라우저는 "TLO0:"(압축 없음)
+  const CODE_RE = /^TLO([01]):([A-Za-z0-9_-]+):([0-9a-f]{8})$/;
+  function fnv(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(16).padStart(8, '0'); }
+  const toB64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+  const fromB64 = (s) => { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; const bin = atob(s); const b = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return b; };
+  async function gzip(bytes, inflate) {
+    const stream = new Blob([bytes]).stream().pipeThrough(inflate ? new DecompressionStream('gzip') : new CompressionStream('gzip'));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  const canGzip = () => typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined';
+  async function exportCode(p) {
+    const json = JSON.stringify({ app: 'TLO', v: SAVE_VERSION, at: Date.now(), data: p });
+    const raw = new TextEncoder().encode(json);
+    const zip = canGzip();
+    return `TLO${zip ? 1 : 0}:${toB64(zip ? await gzip(raw) : raw)}:${fnv(json)}`;
+  }
+  // 코드 또는 파일 내용 → { profile, at }. 잘못된 데이터면 사람이 읽을 수 있는 오류를 던진다.
+  async function importCode(text) {
+    const s = String(text || '').replace(/\s+/g, '');
+    if (!s) throw new Error('저장 코드가 비어 있습니다.');
+    let json;
+    if (s[0] === '{') json = String(text).trim();                       // 예전 방식: JSON 그대로
+    else {
+      const m = CODE_RE.exec(s);
+      if (!m) throw new Error('저장 코드 형식이 아닙니다. TLO로 시작하는 코드 전체를 붙여 넣으세요.');
+      let bytes;
+      try { bytes = fromB64(m[2]); if (m[1] === '1') { if (!canGzip()) throw new Error('이 브라우저는 압축된 저장 코드를 풀 수 없습니다. 최신 브라우저를 사용하세요.'); bytes = await gzip(bytes, true); } }
+      catch (e) { throw new Error(e.message.startsWith('이 브라우저') ? e.message : '저장 코드가 손상되었습니다. 일부가 빠졌는지 확인하세요.'); }
+      json = new TextDecoder().decode(bytes);
+      if (fnv(json) !== m[3]) throw new Error('저장 코드가 손상되었습니다 (검사값 불일치). 코드 전체를 다시 복사하세요.');
+    }
+    let obj; try { obj = JSON.parse(json); } catch (e) { throw new Error('저장 데이터를 읽을 수 없습니다.'); }
+    const data = obj && obj.app === 'TLO' ? obj.data : obj;
+    if (!data || typeof data !== 'object' || typeof data.research !== 'object' || !Number.isFinite(data.gold) || !Number.isFinite(data.gems))
+      throw new Error('THE LAST OVERLORD 저장 데이터가 아닙니다.');
+    if ((data.v || 0) > SAVE_VERSION) throw new Error('더 새 버전의 게임에서 만든 저장 데이터입니다. 게임을 업데이트하세요.');
+    return { profile: migrate(data), at: obj.at || null };
+  }
+  // 덮어쓰기 전에 현재 데이터를 한 칸 보관한다
+  const BACKUP = () => SAVE_KEY + '_backup';
+  function backup() { try { const cur = localStorage.getItem(SAVE_KEY); if (cur) localStorage.setItem(BACKUP(), JSON.stringify({ at: Date.now(), data: cur })); } catch (e) {} }
+  function backupInfo() { try { const b = JSON.parse(localStorage.getItem(BACKUP())); return b ? { at: b.at, profile: migrate(JSON.parse(b.data)) } : null; } catch (e) { return null; } }
+  function replaceProfile(p) { backup(); save(p); }
+  function restoreBackup() { const b = backupInfo(); if (!b) return null; const cur = localStorage.getItem(SAVE_KEY); save(b.profile); if (cur) localStorage.setItem(BACKUP(), JSON.stringify({ at: Date.now(), data: cur })); return b.profile; }
+
+  // ───────── 연구 ─────────
+  const lvOf = (p, id) => p.research[id] || 0;
+  function nodeState(p, n) {
+    const lv = lvOf(p, n.id);
+    if (n.id === 'core') return { lv, state: 'done' };
+    const parentOk = n.parents.some((id) => lvOf(p, id) > 0);
+    const exclBlocked = n.excl && lvOf(p, n.excl) > 0;
+    const reqOk = !n.req || p.bestWave >= n.req;
+    const maxed = lv >= n.max;
+    const cost = maxed ? 0 : D.nodeCost(n, lv);
+    let state = 'locked';
+    if (maxed) state = 'done';
+    else if (exclBlocked) state = 'blocked';
+    else if (parentOk && reqOk) state = p.gold >= cost ? 'ready' : 'poor';
+    else if (parentOk && !reqOk) state = 'wave';
+    return { lv, state, cost, parentOk, reqOk, exclBlocked, maxed };
+  }
+  function unlock(p, id) {
+    const n = D.RNODE[id]; const s = nodeState(p, n);
+    if (s.state !== 'ready') return false;
+    p.gold -= s.cost; p.research[id] = s.lv + 1;
+    if (n.eff.era) p.era = Math.max(p.era, n.eff.era);
+    return true;
+  }
+  const unlockedMinions = (p) => D.MINIONS.filter((m) => lvOf(p, m.node) > 0).map((m) => m.id);
+  function speedMax(p) {
+    let s = 2;
+    if (lvOf(p, 't1') || p.bestWave >= 100) s = 3;
+    if (lvOf(p, 't4') || p.bestWave >= 1000) s = 5;
+    return s;
+  }
+
+  // ───────── 장비 값 ─────────
+  function itemStats(it, equipPct = 0) {
+    const slot = D.SLOT[it.slot]; const out = {};
+    for (const [k, kind, base] of slot.stats) {
+      out[k] = kind === 'flat'
+        ? base * D.GRADE_FLAT[it.g] * D.ERA_FLAT[it.era - 1] * (1 + 0.1 * it.lv) * (1 + equipPct)
+        : base * D.gradePct(it.g) * D.eraPct(it.era) * (1 + 0.05 * it.lv) * (1 + equipPct);
+    }
+    return out;
+  }
+  const itemName = (it) => D.SLOT[it.slot].names[it.era - 1];
+
+  // ───────── 능력치 ─────────
+  function computeStats(p) {
+    const a = {};
+    const add = (k, v) => { a[k] = (a[k] || 0) + v; };
+    for (const n of D.RESEARCH) {
+      const lv = lvOf(p, n.id); if (!lv) continue;
+      for (const [k, v] of Object.entries(n.eff)) if (typeof v === 'number' && !['era', 'speed', 'mountSlot'].includes(k)) add(k, v * lv);
+    }
+    const equipPct = a.equipPct || 0;
+    for (const key of Object.values(p.equip)) { const it = p.items[key]; if (!it) continue; for (const [k, v] of Object.entries(itemStats(it, equipPct))) add(k === 'atk' ? 'atkFlat' : k === 'hp' ? 'hpFlat' : k, v); }
+    const famPct = a.famPct || 0;
+    const fams = p.famEquip.map((k) => p.familiars[k]).filter(Boolean).slice(0, 1 + (a.famSlots || 0));
+    const famActive = [], famPassive = [];
+    for (const f of fams) {
+      const def = D.FAMILIAR[f.id]; const pow = D.famPower(f) * (1 + famPct);
+      const v = def.v * pow;
+      ({ frostbat: () => add('slowChance', v), mimic: () => add('goldPct', v), gemcat: () => add('gemPct', v), shadowwolf: () => add('crit', v),
+        skullturtle: () => add('dr', v), clockimp: () => add('minionAspd', v), pip: () => add('atkPct', v) }[f.id] || (() => famActive.push({ id: f.id, v, cd: def.cd })))();
+      if (!def.cd) famPassive.push(f.id);
+    }
+    let mount = null;
+    if (p.mountEquip && lvOf(p, 't3') && p.mounts[p.mountEquip]) {
+      const m = D.MOUNT[p.mountEquip]; const lv = p.mounts[p.mountEquip];
+      mount = { id: m.id, lv }; for (const [k, v] of Object.entries(m.eff(lv))) add(k, v);
+    }
+    const O = D.BAL.overlord, eraMul = D.BAL.eraAtk[p.era - 1];
+    const atk = (O.atk + (a.atkFlat || 0)) * eraMul * (1 + (a.atkPct || 0)) * (1 + (a.finalAtk || 0));
+    const hp = (O.hp + (a.hpFlat || 0)) * eraMul * (1 + (a.hpPct || 0));
+    return {
+      atk, hp, aspd: Math.min(8, O.aspd * (1 + (a.aspdPct || 0))),
+      crit: Math.min(0.9, O.crit + (a.crit || 0)), critDmg: O.critDmg + (a.critDmg || 0),
+      bossDmg: a.bossDmg || 0, eliteCrit: a.eliteCrit || 0, doubleShot: Math.min(0.6, a.doubleShot || 0), multishot: a.multishot || 0,
+      splash: a.splash || 0, frenzy: a.frenzy || 0, burn: a.burn || 0, slowChance: Math.min(0.6, a.slowChance || 0),
+      chainChance: Math.min(0.6, a.chainChance || 0), dotPct: a.dotPct || 0, elemBurst: a.elemBurst || 0,
+      regen: O.regen, dr: Math.min(0.75, a.dr || 0), dodge: Math.min(0.5, a.dodge || 0), lifesteal: a.lifesteal || 0, shield: a.shield || 0, undying: a.undying || 0,
+      goldPct: a.goldPct || 0, gemPct: a.gemPct || 0, eliteReward: a.eliteReward || 0, bossReward: a.bossReward || 0, settleBonus: a.settleBonus || 0,
+      minionRatio: a.minionRatio || 0, minionAspd: a.minionAspd || 0, minionSlots: 3 + (a.minionSlots || 0), respawnHalf: !!a.respawnHalf,
+      famSlots: 1 + (a.famSlots || 0), famActive, famPassive, noxDmg: a.noxDmg || 0, bomb: a.bomb || 0,
+      equipPctRaw: equipPct, famPctRaw: famPct, era: p.era, mount, speedMax: speedMax(p), minions: unlockedMinions(p),
+    };
+  }
+
+  // ───────── 가챠 ─────────
+  function rollGrade(lv, rnd) {
+    const row = D.RATES[Math.min(D.GACHA.maxLevel, lv) - 1];
+    let r = rnd() * 100;
+    for (let g = 0; g < row.length; g++) { if (r < row[g]) return g; r -= row[g]; }
+    return 0;
+  }
+  function pull(p, banner, count, rnd = Math.random) {
+    const cost = count === 10 ? D.GACHA.cost10 : D.GACHA.cost1 * count;
+    if (p.gems < cost) return null;
+    p.gems -= cost;
+    const b = p.gacha[banner]; const results = [];
+    for (let k = 0; k < count; k++) {
+      const g = rollGrade(b.lv, rnd);
+      if (banner === 'equip') {
+        const slots = D.SLOTS.filter((s) => !s.era || p.era >= s.era);
+        const slot = slots[Math.floor(rnd() * slots.length)].id;
+        const era = Math.max(D.SLOT[slot].era || 1, 1 + Math.floor(rnd() * p.era));
+        const key = `${slot}:${era}:${g}`;
+        if (p.items[key]) { p.items[key].n = (p.items[key].n || 0) + 1; results.push({ kind: 'equip', key, slot, era, g, dup: true }); }
+        else { p.items[key] = { slot, era, g, lv: 0 }; results.push({ kind: 'equip', key, slot, era, g, dup: false }); }
+      } else {
+        const pool = D.FAMILIARS.filter((f) => f.era <= p.era);
+        const id = pool[Math.floor(rnd() * pool.length)].id;
+        const key = `${id}:${g}`;
+        if (p.familiars[key]) { const exp = D.DUP_FAM_EXP[g]; const lvUp = famGainExp(p.familiars[key], exp); results.push({ kind: 'fam', key, id, g, dup: true, gain: exp, lvUp }); }
+        else { p.familiars[key] = { id, g, lv: 1, exp: 0 }; results.push({ kind: 'fam', key, id, g, dup: false }); }
+      }
+      b.count++; b.total++;
+      if (b.count >= D.GACHA.perLevel) { if (b.lv < D.GACHA.maxLevel) b.lv++; b.count -= D.GACHA.perLevel; }
+    }
+    return results;
+  }
+  function famGainExp(f, exp) {
+    const before = f.lv; f.exp += exp;
+    while (f.lv < D.famMaxLv(f.g) && f.exp >= D.famExpNeed(f.lv)) { f.exp -= D.famExpNeed(f.lv); f.lv++; }
+    if (f.lv >= D.famMaxLv(f.g)) f.exp = 0;
+    return f.lv - before;
+  }
+
+  // ───────── 장비·사역마·탈것 조작 ─────────
+  function equipItem(p, key) { const it = p.items[key]; if (!it) return; if (it.slot === 'module' && p.era < 2) return; p.equip[it.slot] = key; }
+  function unequipSlot(p, slot) { delete p.equip[slot]; }
+  function enhance(p, key) {
+    const it = p.items[key]; if (!it || it.lv >= D.ENHANCE_MAX) return false;
+    const c = D.enhanceCost(it); if (p.shards < c) return false;
+    p.shards -= c; it.lv++; return true;
+  }
+  // 한 부위에서 전투력이 가장 높아지는 장비. 지금 장비보다 나아야만 바꾼다.
+  function bestItemFor(p, slot) {
+    const cur = p.equip[slot] || null;
+    let best = cur, bestV = cur ? power(p) : -1;
+    for (const [key, it] of Object.entries(p.items)) {
+      if (it.slot !== slot || key === cur) continue;
+      p.equip[slot] = key; const v = power(p);
+      if (v > bestV + 1e-9) { bestV = v; best = key; }
+    }
+    if (cur) p.equip[slot] = cur; else delete p.equip[slot];
+    return best;
+  }
+  // 모든 부위를 전투력 기준으로 바꾼다. 바뀐 부위 목록을 돌려준다.
+  function autoEquip(p) {
+    const changed = [];
+    for (let pass = 0; pass < 2; pass++) for (const s of D.SLOTS) {    // 부위끼리 서로 영향(장비 효율 연구 등)이 있어 두 번 본다
+      if (s.era && p.era < s.era) continue;
+      const k = bestItemFor(p, s.id);
+      if (k && k !== p.equip[s.id]) { p.equip[s.id] = k; if (!changed.includes(s.id)) changed.push(s.id); }
+    }
+    return changed;
+  }
+
+  // ───────── 장비 합성 · 분해 ─────────
+  // 같은 등급의 여분(중복으로 얻은 장비) K개 → 한 등급 위 장비 1개 (무작위 부위, 재료 중 가장 높은 시대).
+  // 가진 장비 자체(1개째)는 재료로 쓰지 않는다.
+  const spareOf = (p, g) => Object.values(p.items).reduce((s, it) => s + (it.g === g ? it.n || 0 : 0), 0);
+  function synth(p, g, rnd = Math.random) {
+    const need = D.SYNTH.need[g];
+    if (!need || spareOf(p, g) < need) return null;
+    const src = Object.values(p.items).filter((it) => it.g === g && it.n > 0).sort((a, b) => a.era - b.era || a.lv - b.lv);
+    let left = need, era = 1;
+    for (const it of src) { const k = Math.min(left, it.n); it.n -= k; left -= k; era = Math.max(era, it.era); if (!left) break; }
+    const slots = D.SLOTS.filter((s) => (!s.era || p.era >= s.era) && era >= (s.era || 1));
+    const slot = slots[Math.floor(rnd() * slots.length)].id, ng = g + 1, key = `${slot}:${era}:${ng}`;
+    let dup = false;
+    if (p.items[key]) { p.items[key].n = (p.items[key].n || 0) + 1; dup = true; } else p.items[key] = { slot, era, g: ng, lv: 0 };
+    return { kind: 'equip', key, slot, era, g: ng, dup, synth: true };
+  }
+  // 한 등급을 가능한 만큼 합성. upTo를 주면 그 등급까지 연쇄로 올라간다.
+  function synthAll(p, g, upTo = g, rnd = Math.random) {
+    const out = [];
+    for (let k = g; k <= upTo && k < D.SYNTH.need.length; k++) { let r; while ((r = synth(p, k, rnd))) out.push(r); }
+    return out;
+  }
+  function dismantle(p, g) {
+    let n = 0; for (const it of Object.values(p.items)) if (it.g === g && it.n) { n += it.n; it.n = 0; }
+    const gain = n * D.DUP_SHARDS[g]; p.shards += gain; return { n, gain };
+  }
+
+  // ───────── 전투력 ─────────
+  // 마왕·부하·사역마의 공격과 버티는 힘을 한 숫자로. 연구·장비·강화·사역마·탈것이 모두 반영된다.
+  function combatPower(p, st = computeStats(p)) {
+    const crit = 1 + st.crit * (st.critDmg - 1);
+    const extra = 1 + st.doubleShot * 0.6 + st.multishot * 0.35 + st.splash * 0.5 + st.chainChance * 0.4 + st.bossDmg * 0.25
+      + st.dotPct * 0.25 + st.burn * 0.3 + st.frenzy * 0.3 + st.elemBurst * 0.25 + st.noxDmg * 0.3 + st.bomb * 0.2 + st.slowChance * 0.3;
+    const offense = st.atk * st.aspd * crit * extra;
+    const minions = p.formation.length * st.atk * (0.5 + st.minionRatio) * (1 + st.minionAspd) * (st.respawnHalf ? 1.1 : 1);
+    const fam = st.famActive.reduce((s, f) => s + st.atk * f.v / (f.cd || 1), 0);
+    const defense = st.hp / (1 - st.dr) / (1 - st.dodge) * (1 + st.lifesteal + st.shield * 0.5 + st.undying * 0.3);
+    const econ = 1 + st.goldPct * 0.05 + st.gemPct * 0.05 + st.settleBonus * 0.05;
+    let rLv = 0; for (const id in p.research) if (id !== 'core') rLv += p.research[id];
+    const mount = st.mount ? 1 + st.mount.lv * 0.01 : 1;
+    return Math.round((offense * 10 + minions * 6 + fam * 6 + defense * 0.5) * econ * (1 + rLv * 0.01) * mount);
+  }
+  const power = (p) => combatPower(p);
+  function toggleFamiliar(p, key) {
+    const i = p.famEquip.indexOf(key);
+    if (i >= 0) { p.famEquip.splice(i, 1); return true; }
+    const slots = computeStats(p).famSlots;
+    const id = p.familiars[key].id;
+    p.famEquip = p.famEquip.filter((k) => p.familiars[k] && p.familiars[k].id !== id);   // 같은 사역마는 하나만
+    if (p.famEquip.length >= slots) p.famEquip.shift();
+    p.famEquip.push(key); return true;
+  }
+  function buyMount(p, id) {
+    const m = D.MOUNT[id]; if (!lvOf(p, 't3') || p.era < m.era || p.mounts[id]) return false;
+    const c = D.mountUnlockCost(m); if (p.gold < c) return false;
+    p.gold -= c; p.mounts[id] = 1; if (!p.mountEquip) p.mountEquip = id; return true;
+  }
+  function upgradeMount(p, id) {
+    const m = D.MOUNT[id]; const lv = p.mounts[id]; if (!lv || lv >= D.MOUNT_MAX) return false;
+    const c = D.mountLvCost(m, lv); if (p.gold < c) return false;
+    p.gold -= c; p.mounts[id] = lv + 1; return true;
+  }
+  // 장비를 얻은 뒤: 설정이 켜져 있으면 전투력이 오르는 장비로 바꿔 낀다
+  function afterGain(p) { return p.settings.autoEquip !== false ? autoEquip(p) : []; }
+  function setFormation(p, list) {
+    const st = computeStats(p);
+    p.formation = list.filter((id, i) => st.minions.includes(id) && list.indexOf(id) === i).slice(0, st.minionSlots);
+  }
+
+  // ───────── 정산 (5.3) ─────────
+  function calcReward(run, st) {
+    const { wave, kills } = run;
+    const e = kills.elite * (1 + st.eliteReward), b = kills.boss * (1 + st.bossReward);
+    const gold = (wave * 20 + kills.normal * 3 + e * 15 + b * 150) * (1 + st.goldPct) * (1 + st.settleBonus);
+    const gems = (10 + Math.floor(wave / 5) + Math.floor(kills.normal / 10) + e * 1 + b * 5) * (1 + st.gemPct) * (1 + st.settleBonus);
+    return { gold: Math.round(gold), gems: Math.round(gems) };
+  }
+  function applyReward(p, run, reward) {
+    if (run.settled) return false;                  // 중복 지급 방지 (5.2)
+    run.settled = true;
+    p.gold += reward.gold; p.gems += reward.gems; p.runs++;
+    const newBest = run.wave > p.bestWave; p.bestWave = Math.max(p.bestWave, run.wave);
+    p.record.normal += run.kills.normal; p.record.elite += run.kills.elite; p.record.boss += run.kills.boss;
+    for (const [r, n] of Object.entries(run.raceKills)) p.record.race[r] = (p.record.race[r] || 0) + n;
+    return newBest;
+  }
+
+  T.META = { setKey, newProfile, load, save, reset, exportCode, importCode, backupInfo, replaceProfile, restoreBackup, lvOf, nodeState, unlock, unlockedMinions, speedMax, itemStats, itemName, computeStats,
+    rollGrade, pull, equipItem, unequipSlot, enhance, autoEquip, afterGain, bestItemFor, spareOf, synth, synthAll, dismantle, combatPower, toggleFamiliar, buyMount, upgradeMount, setFormation, calcReward, applyReward };
+})(typeof window !== 'undefined' ? (window.TLO = window.TLO || {}) : (global.TLO = global.TLO || {}));
