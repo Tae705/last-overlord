@@ -35,16 +35,19 @@
     bossBase: 30, bossPerN: 4,                      // 보스 체력 = 일반 적 체력 × (30 + 4 × 그 웨이브 적 수) × 등급 배율
     bossMul: { gate: 1, mid: 2, big: 2.5, legend: 4 },
     bossHard: (w) => (1 + 24 * (1 - Math.exp(-w / 150))) * Math.exp(w / 7200),  // 초반 1배 → W400 약 25배 → W9999 약 100배 (모든 성장을 끝낸 마왕이 W9999 보스를 1분 안에 겨우 잡도록)
-    autoDelay: 3,                                   // 자동 도전: 새 웨이브에서 몇 초 파밍한 뒤 도전
-    pushback: 0.05,                                 // 생존 적 1,001 → 웨이브의 5%(최소 1)만큼 뒤로 밀려남
+    autoDelay: 1,                                   // 자동 도전: 도전 조건이 차면 1초 뒤 도전
+    killsToBoss: 50,                                // 2.6: 그 웨이브에서 적을 이만큼 쓰러뜨려야 보스 도전 가능
+    farmMin: 12,                                    // 2.6: 파밍 한 바퀴(30초)에 나오는 적 최소 수 (초반 W1에도 12명)
   };
+  // 파밍 한 바퀴의 적 수: 초반에도 넉넉하게, 후반은 웨이브 공식 그대로
+  const farmCount = (w) => Math.max(STAGE.farmMin + Math.floor(w / 50), waveCount(w));
   // 실시간 보상: 적을 쓰러뜨리는 순간 지갑에 들어온다
   const REWARD = {
     // 적 1명 보상 = 웨이브 기준값 × 8 / (그 웨이브 적 수 + 5) → 웨이브가 오를수록 분당 수입이 고르게(직선으로) 는다
-    gold: (w) => ((3 + w * 0.1) * 8) / (waveCount(w) + 5),
-    gems: (w) => ((0.04 + w * 0.0004) * 8) / (waveCount(w) + 5),   // 소수는 쌓였다가 1개씩
+    gold: (w) => ((3 + w * 0.1) * 10 * goldX(w)) / (farmCount(w) + 5),
+    gems: (w) => ((0.04 + w * 0.0004) * 10) / (farmCount(w) + 5),   // 소수는 쌓였다가 1개씩
     tierMul: { normal: 1, elite: 5 },
-    bossGold: (w, mul) => (3 + w * 0.1) * 15 * mul,  // 보스 첫 돌파
+    bossGold: (w, mul) => (3 + w * 0.1) * 15 * mul * goldX(w),  // 보스 첫 돌파
     bossGems: (w, mul) => Math.round((6 + w * 0.008) * mul),
   };
   const waveCount = (w) => 3 + Math.floor(w / BAL.nLinear) + Math.floor((w * w) / BAL.nQuad);
@@ -55,8 +58,15 @@
     return Math.min(e, n);
   }
   const bossTier = (w) => (w % 1000 === 0 ? 'legend' : w % 100 === 0 ? 'big' : w % 10 === 0 ? 'mid' : null);
-  const hpScale = (w) => 1 + BAL.hpGrow * (w - 1);
-  const atkScale = (w) => 1 + BAL.atkGrow * (w - 1);
+  // 2.7: 적은 웨이브마다 곱으로 강해진다 (W9999 약 150억 배). 마왕은 「심연 각성」 연구(레벨마다 ×1.05)로 따라간다.
+  const GROW = { enemy: 0.0026, gold: 0.0022 };   // 골드는 적보다 조금 느리게 오른다 → 갈수록 벽이 생기고 시간을 들여 넘는다
+  const powX = (w) => Math.exp(GROW.enemy * (Math.max(1, w) - 1));      // 적 체력·공격력 배율
+  const goldX = (w) => Math.exp(GROW.gold * (Math.max(1, w) - 1));      // 골드 보상 배율 (보석은 오르지 않음)
+  const hpScale = (w) => (1 + BAL.hpGrow * (w - 1)) * powX(w);
+  const atkScale = (w) => (1 + BAL.atkGrow * (w - 1)) * powX(w);
+  // 용사의 탑 층 보스 체력 · 추천 전투력 (TOWER는 아래에 정의, 호출 시점에 읽는다)
+  const towerHp = (f) => { const w = TOWER.wave(f); return BAL.enemy.hp * hpScale(w) * (STAGE.bossBase + STAGE.bossPerN * waveCount(w)) * STAGE.bossHard(w) * TOWER.hpMul; };
+  const towerRec = (f) => { const v = Math.pow(towerHp(f) / 40 / TOWER.dpsA, 1 / TOWER.dpsB); const k = Math.pow(10, Math.max(0, Math.floor(Math.log10(v)) - 1)); return Math.ceil(v / k) * k; };
 
   // ───────── 적: 종족 (3.5) ─────────
   // ranged: 멀리서 멈춰 쏜다 · fly: 부하에게 막히지 않음 · armor: 받는 피해 감소 · evade: 회피 · heal: 주변 회복
@@ -138,12 +148,15 @@
   // eff: 레벨당 효과. cost: 1레벨 비용, grow: 레벨당 비용 배율. req: 최고 도달 웨이브 조건
   const BR = {
     atk: { name: '공격', angle: -90, color: '#FF7A59' },
-    crit: { name: '치명', angle: -38.6, color: '#FFB23F' },
-    elem: { name: '속성', angle: 12.9, color: '#36C2FF' },
-    surv: { name: '생존', angle: 64.3, color: '#7BE33E' },
-    loot: { name: '처치 보상', angle: 115.7, color: '#F2C85B' },
-    legion: { name: '소환·군단', angle: 167.1, color: '#B49CFF' },
-    tech: { name: '마도 공학', angle: 218.6, color: '#36E2D2' },
+    crit: { name: '치명', angle: -54, color: '#FFB23F' },
+    econ: { name: '마왕성 경영', angle: -18, color: '#E8C26A' },
+    elem: { name: '속성', angle: 18, color: '#36C2FF' },
+    surv: { name: '생존', angle: 54, color: '#7BE33E' },
+    abyss: { name: '심연 각성', angle: 90, color: '#E0457B' },
+    loot: { name: '처치 보상', angle: 126, color: '#F2C85B' },
+    chal: { name: '도전', angle: 162, color: '#FF5E7E' },
+    legion: { name: '소환·군단', angle: 198, color: '#B49CFF' },
+    tech: { name: '마도 공학', angle: 234, color: '#36E2D2' },
   };
   const N = (id, br, i, lat, type, name, desc, o) => ({ id, br, i, lat, type, name, desc, max: 1, cost: 100, grow: RESEARCH_GROW, eff: {}, ...o });
   const RESEARCH_GROW = 1.4;                         // 2.4: 실시간 수급에 맞춰 레벨당 비용 증가율 1.2 → 1.4
@@ -203,6 +216,24 @@
     N('t5', 'tech', 4, -1, 'enhance', '자율 기병 설계', '부하 「마도 기공병」 해금', { cost: 800000, req: 500, eff: { minion: 'minion_magitech_golem' }, parent: 't3' }),
     N('t6', 'tech', 4, 1, 'era', '기계 병기 설계도', '시대 4 「기계 병기」 해금', { cost: 5000000, req: 2000, eff: { era: 4 }, parent: 't3' }),
     N('t7', 'tech', 5, 0, 'era', '특이점 코어', '시대 5 「첨단 마도 기술」 해금', { cost: 60000000, req: 5000, eff: { era: 5 }, parents: ['t5', 't6'] }),
+    // 심연 각성 (2.7): 레벨마다 곱으로 오른다. 전투력이 경·해 단위까지 커지는 원천
+    N('x1', 'abyss', 1, 0, 'core', '심연의 힘', '공격력 ×1.05 (레벨마다 곱으로)', { max: 3000, cost: 1500, grow: 1.07, eff: { mulAtk: 0.05 }, parent: 'core' }),
+    N('x2', 'abyss', 2, 0, 'core', '심연의 피', '최대 체력 ×1.05 (레벨마다 곱으로)', { max: 3000, cost: 1500, grow: 1.07, eff: { mulHp: 0.05 }, parent: 'x1' }),
+    N('x3', 'abyss', 3, -0.8, 'normal', '심연의 눈', '치명타 피해 +5%', { max: 200, cost: 5000, grow: 1.12, eff: { critDmg: 0.05 }, parent: 'x2' }),
+    N('x4', 'abyss', 3, 0.8, 'normal', '심연의 탐욕', '골드 획득 +5%', { max: 200, cost: 5000, grow: 1.12, eff: { goldPct: 0.05 }, parent: 'x2' }),
+    N('x5', 'abyss', 4, 0, 'final', '심연 동화', '공격력·체력 ×1.03 (레벨마다 곱으로)', { max: 2000, cost: 1e6, grow: 1.1, req: 500, eff: { mulAtk: 0.03, mulHp: 0.03 }, parents: ['x3', 'x4'] }),
+    // 마왕성 경영 (2.7): 광산·상점·탑·보석
+    N('k1', 'econ', 1, 0, 'normal', '광맥 탐지', '광산 채굴량 +10%', { max: 30, cost: 3000, req: 50, eff: { mineBonus: 0.1 }, parent: 'core' }),
+    N('k2', 'econ', 2, 0, 'normal', '장기 채굴', '자리 비움 채굴 최대 시간 +1시간', { max: 12, cost: 6000, req: 50, eff: { offlineH: 1 }, parent: 'k1' }),
+    N('k3', 'econ', 3, -0.9, 'normal', '상인 길드', '상점 보석 가격 -2%', { max: 20, cost: 4000, eff: { shopDisc: 0.02 }, parent: 'k2' }),
+    N('k4', 'econ', 3, 0.9, 'normal', '보물 감정', '보석 획득 +3%', { max: 30, cost: 3000, eff: { gemPct: 0.03 }, parent: 'k2' }),
+    N('k5', 'econ', 4, 0, 'enhance', '탑의 보물고', '용사의 탑 보상 +10%', { max: 20, cost: 20000, eff: { towerReward: 0.1 }, parents: ['k3', 'k4'] }),
+    // 도전 (2.7): 보스 도전·용사의 탑
+    N('h1', 'chal', 1, 0, 'normal', '수문장 연구', '보스에게 주는 피해 +5%', { max: 30, cost: 300, eff: { bossDmg: 0.05 }, parent: 'core' }),
+    N('h2', 'chal', 2, -0.9, 'normal', '시간 왜곡', '보스 도전 제한 시간 +2초', { max: 15, cost: 1500, eff: { bossTime: 2 }, parent: 'h1' }),
+    N('h3', 'chal', 2, 0.9, 'normal', '도발', '보스 도전에 필요한 처치 -2명', { max: 10, cost: 800, eff: { killsReq: 2 }, parent: 'h1' }),
+    N('h4', 'chal', 3, 0, 'enhance', '탑 공략', '용사의 탑 수문장에게 주는 피해 +10%', { max: 20, cost: 5000, eff: { towerDmg: 0.1 }, parents: ['h2', 'h3'] }),
+    N('h5', 'chal', 4, 0, 'normal', '불굴', '초당 체력 회복 +0.5%', { max: 10, cost: 10000, eff: { regenPct: 0.005 }, parent: 'h4' }),
     N('t8', 'tech', 6, 0, 'final', 'NOX 완전 각성', '모든 장비 효과 +15%', { cost: 300000000, eff: { equipPct: 0.15 }, parent: 't7' }),
   ];
   for (const n of RESEARCH) n.parents = n.parents || (n.parent ? [n.parent] : []);
@@ -299,7 +330,7 @@
   // 실시간으로 골드·보석을 캔다. 게임을 꺼 둔 동안에도 최대 12시간까지 쌓인다.
   const MINE = {
     unlockWave: 50, offlineCap: 12 * 3600,
-    gold: { name: '금광', rate: (lv, bw) => (lv ? lv * 3 * (1 + bw / 100) : 0), cost: (lv) => Math.round(3000 * Math.pow(1.22, lv)) },
+    gold: { name: '금광', rate: (lv, bw) => (lv ? lv * 3 * (1 + bw / 100) * goldX(bw) : 0), cost: (lv) => Math.round(3000 * Math.pow(1.22, lv)) },
     gem: { name: '보석 광맥', rate: (lv) => (lv ? 0.02 * lv * Math.pow(1.04, lv) : 0), cost: (lv) => Math.round(8000 * Math.pow(1.3, lv)) },
     max: 100,
   };
@@ -317,15 +348,47 @@
     { id: 'grade', name: '전설의 무구', unit: '등급', steps: [[1, 300], [2, 800], [3, 2000], [4, 5000], [5, 15000], [6, 40000]], fmt: 'grade' },
     { id: 'synth', name: '연금술사', unit: '회', steps: [[1, 300], [10, 800], [50, 2000], [200, 5000], [1000, 12000]] },
     { id: 'famDex', name: '사역마 도감', unit: '종', steps: [[1, 200], [3, 600], [6, 1500], [9, 3000], [11, 6000]] },
+    { id: 'dex', name: '수집가', unit: '종', steps: [[5, 300], [20, 1000], [50, 3000], [100, 8000], [200, 20000], [300, 50000], [350, 100000]] },
+    { id: 'tower', name: '용사의 탑', unit: '층', steps: [[5, 500], [20, 1500], [50, 4000], [100, 10000], [150, 20000], [200, 50000]] },
     { id: 'mine', name: '광산 개발', unit: '레벨', steps: [[1, 500], [10, 1000], [30, 3000], [60, 6000], [100, 12000], [200, 30000]] },
     { id: 'gold', name: '마왕의 금고', unit: '골드', steps: [[1e4, 200], [1e5, 500], [1e6, 1000], [1e7, 2000], [1e8, 4000], [1e9, 8000], [1e10, 15000], [1e11, 30000], [1e12, 60000]] },
     { id: 'cp', name: '압도적 전투력', unit: '', steps: [[1e3, 300], [1e4, 800], [1e5, 2000], [1e6, 4000], [1e7, 8000], [1e8, 15000], [1e9, 30000], [1e10, 60000]] },
   ];
+  // ───────── 도감 (2.7) ─────────
+  // 장비·사역마를 처음 얻으면 도감에 오르고 보석을 받는다. 가지고만 있어도 보유 효과가 붙는다.
+  const DEX = {
+    equipGems: [20, 40, 100, 250, 600, 1500, 4000],               // 등급별 첫 획득 보석
+    famGems: [30, 60, 150, 400, 1000, 2500, 6000],
+    equipPos: [0.005, 0.01, 0.02, 0.04, 0.08, 0.15, 0.3],          // 장비 1종 보유: 공격력·체력 +% (시대가 높을수록 ×1.5씩)
+    eraPos: (e) => 1 + 0.5 * (e - 1),
+    famPos: { hellfox: ['atkPct', 0.02], frostbat: ['hpPct', 0.03], stormcrow: ['aspdPct', 0.01], corrosion: ['dotPct', 0.03], mimic: ['goldPct', 0.03],
+      gemcat: ['gemPct', 0.02], shadowwolf: ['critDmg', 0.03], skullturtle: ['hpPct', 0.03], clockimp: ['minionAspd', 0.01], pip: ['atkPct', 0.03], steelwyvern: ['atkPct', 0.05] },
+  };
+  // ───────── 용사의 탑 (2.6) ─────────
+  // 층마다 수문장 하나. 60초 안에 쓰러뜨리면 다음 층이 열리고 처음 깬 층은 골드·보석을 많이 준다.
+  const TOWER = {
+    floors: 200, time: 60,
+    wave: (f) => Math.max(1, Math.round(Math.pow(f, 1.72))),        // 이 층의 적 강함 = 몇 웨이브 수준인가 (200층 ≈ W9070)
+    hpMul: 1.5, atkMul: 1.5,                                         // 같은 웨이브 보스보다 단단하다 (200층 ≈ 모든 성장을 끝낸 마왕이 겨우)
+    gold: (f) => Math.round(2500 * Math.pow(1.04, f) * goldX(Math.pow(f, 1.72)) * (f % 10 === 0 ? 3 : 1)),   // 10층마다 3배
+    gems: (f) => Math.round((100 + 10 * f) * (f % 10 === 0 ? 3 : 1)),
+    // 추천 전투력: 실제 전투 측정으로 맞춘 "전투력 → 보스에게 주는 초당 피해" 관계로, 40초 안에 잡는 전투력
+    dpsA: 0.035, dpsB: 0.965,                                        // tools/sim_idle.js CAL=1 측정값으로 맞춤
+  };
+  // ───────── 상점 (2.6): 골드 ↔ 보석 ─────────
+  const SHOP = {
+    pack: 100,                                                       // 한 번에 바꾸는 보석 수
+    buyBase: (bw) => Math.round(2000 * (1 + bw / 40) * goldX(bw)),               // 보석 100개 값 (골드). 오늘 산 횟수만큼 15%씩 오른다
+    buyGrow: 1.15, buyMax: 20,                                       // 하루 최대 20번
+    sell: (bw) => Math.round(800 * (1 + bw / 40) * goldX(bw)),                   // 보석 100개를 팔면 받는 골드
+  };
   const NOX_STAGE = {
     clear: ['수문장 격파. 다음 웨이브로 전진합니다.', '돌파했습니다, 마왕님. 전선을 밀어 올립니다.', '보스 제거 완료. 더 강한 용사가 옵니다.'],
     fail: ['시간 초과. 이 웨이브에서 더 강해진 뒤 다시 도전하십시오.', '수문장이 버텼습니다. 파밍을 계속합니다.'],
     challenge: ['수문장 출현. 1분 안에 쓰러뜨리십시오.', '보스 도전 개시. 화력을 집중합니다.'],
-    pushback: ['방어선이 무너졌습니다. 후방 웨이브로 물러납니다.'],
+    defeat: ['마왕님이 쓰러지셨습니다. 이전 웨이브로 물러나 전열을 정비합니다.', '방어선 붕괴. 한 웨이브 물러나 다시 사냥합니다.'],
+    ready: ['수문장의 기척이 느껴집니다. 보스에 도전할 수 있습니다.'],
+    tower: ['용사의 탑에 들어섰습니다. 60초 안에 돌파하십시오.'],
   };
   const NOX = {
     start: ['연산 개시. 용사단 접근을 감지했습니다.', '마왕님, 오늘도 정의가 몰려옵니다.', '전장 분석 완료. 출격합니다.'],
@@ -339,7 +402,7 @@
   };
 
   Object.assign(NOX, NOX_STAGE);
-  T.DATA = { BAL, STAGE, REWARD, MINE, ACH, NOX_STAGE, waveCount, eliteCount, bossTier, hpScale, atkScale, RACES, ENEMIES, ENEMY, MINIONS, MINION, BR, RESEARCH, RNODE, nodeCost,
+  T.DATA = { BAL, STAGE, REWARD, MINE, ACH, TOWER, SHOP, DEX, GROW, powX, goldX, farmCount, towerHp, towerRec, NOX_STAGE, waveCount, eliteCount, bossTier, hpScale, atkScale, RACES, ENEMIES, ENEMY, MINIONS, MINION, BR, RESEARCH, RNODE, nodeCost,
     ERAS, GRADES, RATES, GACHA, SLOTS, SLOT, GRADE_FLAT, ERA_FLAT, gradePct, eraPct, DUP_SHARDS, enhanceCost, ENHANCE_MAX, SYNTH,
     FAMILIARS, FAMILIAR, FAM_GRADE, famMaxLv, famExpNeed, DUP_FAM_EXP, famPower, MOUNTS, MOUNT, mountUnlockCost, mountLvCost, MOUNT_MAX, NOX };
 })(typeof window !== 'undefined' ? (window.TLO = window.TLO || {}) : (global.TLO = global.TLO || {}));

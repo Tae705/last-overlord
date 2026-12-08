@@ -22,7 +22,22 @@
     return A;
   }
 
-  const fmt = (v) => (v >= 1e15 ? (v / 1e15).toFixed(1) + 'Q' : v >= 1e12 ? (v / 1e12).toFixed(1) + 'T' : v >= 1e9 ? (v / 1e9).toFixed(1) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e4 ? (v / 1e3).toFixed(1) + 'K' : Math.round(v).toString());
+  // 2.7: 큰 수는 한국식 단위 (만 · 억 · 조 · 경 · 해 · 자 · 양 · 구 · 간 · 정 · 재 · 극)
+  const KU = ['', '만', '억', '조', '경', '해', '자', '양', '구', '간', '정', '재', '극'];
+  // 짧게 (전장 피해 숫자): 1.2억, 345조
+  const fmt = (v) => {
+    if (!(v >= 1e4)) return Math.round(v || 0).toString();
+    const i = Math.min(KU.length - 1, Math.floor(Math.log10(v) / 4)), x = v / Math.pow(1e4, i);
+    return (x < 10 ? x.toFixed(1).replace(/.0$/, '') : Math.floor(x)) + KU[i];
+  };
+  // 두 단위까지 (화면 숫자): 9999경 9999조, 1234만 5678
+  const kfmt = (v) => {
+    v = Math.floor(v || 0); if (v < 1e4) return v.toLocaleString('ko-KR');
+    const i = Math.min(KU.length - 1, Math.floor(Math.log10(v) / 4)), u = Math.pow(1e4, i);
+    let hi = Math.floor(v / u), lo = Math.floor((v - hi * u) / (u / 1e4));
+    if (hi >= 1e4) { hi = Math.floor(hi); lo = 0; }
+    return (hi >= 1e4 ? hi.toLocaleString('ko-KR') : String(hi)) + KU[i] + (lo > 0 ? ' ' + lo + KU[i - 1] : '');
+  };
 
   // ───────── 배경 (시대마다 한 번만 그린다) ─────────
   const ERA_SKY = [['#120C1C', '#1C1428', '#241A2E'], ['#0F0D22', '#181634', '#20203A'], ['#0D1220', '#14202C', '#1C2A32'], ['#11100F', '#1E1A18', '#2A2420'], ['#0A0718', '#160F2C', '#1E1436']];
@@ -348,5 +363,5 @@
     }
   }
 
-  T.Render = { loadAssets, Renderer, fmt, drawBackground };
+  T.Render = { loadAssets, Renderer, fmt, kfmt, drawBackground };
 })(typeof window !== 'undefined' ? (window.TLO = window.TLO || {}) : (global.TLO = global.TLO || {}));

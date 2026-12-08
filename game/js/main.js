@@ -27,13 +27,13 @@
   document.addEventListener('dblclick', (e) => { if (!typing(e)) e.preventDefault(); });
 
   const app = {
-    p: M.load(), battle: null, renderer: null, speed: 1, paused: false, menuOpen: false, acc: 0, view: 'menu',
+    p: M.load(), battle: null, towerB: null, renderer: null, speed: 1, paused: false, menuOpen: false, acc: 0, view: 'menu',
     stats() { return M.computeStats(this.p); },
     scale: () => scale,
     save() { M.save(this.p); this.dirty = false; },
     // 능력치가 바뀌는 일(연구·장비·편성…)을 하면 싸우는 중인 전투에도 바로 반영
     refreshBattle() { if (this.battle) { M.setFormation(this.p, this.p.formation); this.battle.setStats(this.stats(), this.p.formation); } },
-    go(name, arg) { this.hideBattle(); UI.go(name, arg); },
+    go(name, arg) { this.towerB = null; this.hideBattle(); UI.go(name, arg); },
     applySettings() { if (this.renderer) this.renderer.setOptions({ reduceMotion: this.p.settings.reduceMotion, dmgNumbers: this.p.settings.dmgNumbers }); if (this.battle) this.battle.fast = !!this.p.settings.fast; },
     newBattle() {
       const st = this.stats(); M.setFormation(this.p, this.p.formation);
@@ -54,8 +54,27 @@
       UI.clear(); UI.closeModal(); this.view = 'battle';
       canvas.style.display = 'block';
       if (this.renderer) { this.renderer.fx.list.length = 0; this.renderer.fx.nums.length = 0; }
-      this.battle.takeEvents();
-      UI.hud.build(this.battle.st);
+      const b = cur(); b.takeEvents();
+      UI.hud.build(b.st, b.tower);
+    },
+    // 지도: 이미 연 웨이브로 이동해 거기서 사냥
+    goWave(w) {
+      const b = this.battle; w = Math.max(1, Math.min(M.maxWaveOpen(this.p), w | 0));
+      b.goWave(w); this.p.wave = w; this.save(); this.showBattle();
+      UI.toast(`W${w}(으)로 이동했습니다.`);
+    },
+    // 용사의 탑: 본 전투는 잠시 멈추고 탑 전투를 연다
+    startTower(f) {
+      if (f !== this.p.tower + 1) return;
+      M.setFormation(this.p, this.p.formation);
+      this.towerB = new T.Battle(this.stats(), this.p.formation, { tower: f });
+      this.paused = false; this.acc = 0; this.showBattle();
+    },
+    endTower(win) {
+      const tb = this.towerB; if (!tb) return; this.towerB = null; this.acc = 0;
+      const f = tb.tower, r = win ? M.towerClear(this.p, f) : null;
+      if (r) this.save();
+      this.hideBattle(); UI.go('tower'); UI.towerResult(f, win, r);
     },
     hideBattle() { this.view = 'menu'; this.menuOpen = false; UI.hud.hide(); canvas.style.display = 'none'; },
     setSpeed(s) {
@@ -69,27 +88,31 @@
       UI.pauseMenu(() => { this.menuOpen = false; });
     },
     challenge() {
-      const b = this.battle;
+      const b = this.battle; if (this.towerB) return;
       if (b.mode === 'boss') { UI.toast('이미 보스와 싸우는 중입니다.'); return; }
+      if (b.wk < b.need()) { UI.toast(`이 웨이브에서 적을 ${b.need()}명 쓰러뜨리면 도전할 수 있습니다. (${b.wk}/${b.need()})`, true); return; }
       if (b.challenge()) { this.paused = false; UI.hud.setSpeed(this.speed, false, this.stats().speedMax); this.handleEvents(b.takeEvents()); UI.hud.setBoss(b); }
     },
-    setAuto(on) { const b = this.battle; b.auto = on; b.autoT = Math.min(b.autoT, 1); this.p.autoBoss = on; this.save(); UI.hud.setBoss(b); },
+    setAuto(on) { if (this.towerB) return; const b = this.battle; b.auto = on; b.autoT = Math.min(b.autoT, 1); this.p.autoBoss = on; this.save(); UI.hud.setBoss(b); },
     hudAction(a, arg) {
       if (a === 'pause') this.togglePause();
       else if (a === 'speed') this.setSpeed(+arg);
-      else if (a === 'menu') this.go('lobby');
+      else if (a === 'menu') { if (this.towerB) this.endTower(false); else this.go('lobby'); }
+      else if (a === 'map') this.go('map');
+      else if (a === 'giveup') this.endTower(false);
       else if (a === 'boss') this.challenge();
       else if (a === 'auto') this.setAuto(!this.battle.auto);
     },
     // 전투에서 나온 일 처리
-    handleEvents(evs) {
+    handleEvents(evs, fromTower) {
       if (!evs.length) return;
-      if (this.view === 'battle') this.renderer.handle(evs);
+      if (this.view === 'battle' && !!fromTower === !!this.towerB) this.renderer.handle(evs);
       for (const e of evs) {
-        if (e.type === 'nox' && this.view === 'battle') UI.hud.nox(e.key, e.name);
-        else if (e.type === 'clear' || e.type === 'bossfail' || e.type === 'pushback') {
-          if (this.view === 'battle') UI.hud.setBoss(this.battle);
-          else UI.toast(e.type === 'clear' ? `W${e.wave} 보스 격파! 다음 웨이브로 전진합니다.` : e.type === 'bossfail' ? `W${e.wave} 보스 도전 실패 — 이 웨이브에서 계속 파밍합니다.` : `방어선 붕괴 — W${e.to}(으)로 물러났습니다.`, e.type !== 'clear');
+        if (e.type === 'nox') { if (this.view === 'battle' && !!fromTower === !!this.towerB) UI.hud.nox(e.key, e.name); }
+        else if (e.type === 'towerwin' || e.type === 'towerlose') setTimeout(() => this.endTower(e.type === 'towerwin'), e.type === 'towerwin' ? 900 : 300);
+        else if (e.type === 'clear' || e.type === 'bossfail' || e.type === 'defeat' || e.type === 'ready') {
+          if (this.view === 'battle' && !this.towerB) UI.hud.setBoss(this.battle);
+          else if (e.type !== 'ready') UI.toast(e.type === 'clear' ? `W${e.wave} 보스 격파! 다음 웨이브로 전진합니다.` : e.type === 'bossfail' ? `W${e.wave} 보스 도전 실패 — 이 웨이브에서 계속 사냥합니다.` : `마왕이 쓰러졌습니다 — W${e.to}(으)로 물러나 사냥합니다.`, e.type !== 'clear');
         }
       }
     },
@@ -114,6 +137,9 @@
   }
   function incomeRate() { let g = 0, gm = 0; for (const [, a, c] of income) { g += a; gm += c; } return { gold: g, gems: gm }; }   // 최근 1분
   app.incomeRate = incomeRate;
+
+  // 지금 진행하는 전투: 탑 전투 중이면 탑 (본 전투는 그동안 멈춤)
+  const cur = () => app.towerB || app.battle;
 
   function devBoost(p) { p.gold += 1e9; p.gems += 1e6; p.bestWave = Math.max(p.bestWave, 2500); }
   // ?dev=1&devall=1 : 모든 연구·장비·사역마·탈것을 갖춘 상태로 미리 보기
@@ -155,13 +181,13 @@
     quiet(b);
   }
   const probe = (b) => { if (DEV) document.body.dataset.simt = b.t.toFixed(1) + '/W' + b.wave; };   // 시험용 기록
-  const KEEP = { clear: 1, bossfail: 1, pushback: 1 };
-  function quiet(b) { app.handleEvents(b.takeEvents().filter((e) => KEEP[e.type])); sync(performance.now()); }
-  function bgTitle(b) { document.title = `W${b.wave}${b.mode === 'boss' ? ' 보스 도전' : ''} · 생존 ${b.alive}${b.alive >= 900 ? ' ⚠' : ''} — 마왕성`; }
+  const KEEP = { clear: 1, bossfail: 1, defeat: 1, towerwin: 1, towerlose: 1 };
+  function quiet(b) { app.handleEvents(b.takeEvents().filter((e) => KEEP[e.type]), !!b.tower); sync(performance.now()); }
+  function bgTitle(b) { document.title = b.tower ? `용사의 탑 ${b.tower}층 — 마왕성` : `W${b.wave}${b.mode === 'boss' ? ' 보스 도전' : ` · ${b.wk}/${b.need()}`} · 생존 ${b.alive} — 마왕성`; }
 
   function frame(now) {
     const rawDt = advanceClock(now), realDt = Math.min(0.1, rawDt);
-    const b = app.battle;
+    const b = cur();
     if (b && !document.hidden) {
       if (rawDt > 1 && app.acc > 0.5) catchUp = catchUp || { total: app.acc };   // 탭이 얼었다 돌아옴
       let simDt = 0, info = 0;
@@ -176,7 +202,7 @@
         realAvg = realAvg * 0.9 + (simDt / Math.max(realDt, 1e-4)) * 0.1;
         if (app.speed > 1 && realAvg < app.speed * 0.85 && app.view === 'battle') info = realAvg;
       }
-      if (catchUp) quiet(b); else app.handleEvents(b.takeEvents());
+      if (catchUp) quiet(b); else app.handleEvents(b.takeEvents(), !!b.tower);
       sync(now); probe(b);
       if (document.title !== TITLE) document.title = TITLE;
       if (app.view === 'battle') {
@@ -190,7 +216,7 @@
   function bgTick() {
     if (!document.hidden) return;
     advanceClock(performance.now());
-    const b = app.battle; if (!b) return;
+    const b = cur(); if (!b) return;
     if (bgRun() && !app.paused) runBudget(b, 40); else sync(performance.now());
     bgTitle(b); probe(b);
   }
@@ -224,6 +250,7 @@
     else if (e.key >= '1' && e.key <= '4') app.setSpeed(UI.SPEEDS[+e.key - 1]);
     else if (e.key === 'Escape') app.openMenu();
     else if (e.key === 'b' || e.key === 'B') app.challenge();
+    else if (e.key === 'm' || e.key === 'M') { if (!app.towerB) app.go('map'); }
     else if (e.key === 'a' || e.key === 'A') app.setAuto(!app.battle.auto);
   });
 

@@ -1,6 +1,8 @@
 // 전투 시뮬레이션 (DOM 없음 · 고정 시간 간격 · node에서도 실행 가능)
 // 기획서 2장(웨이브), 3장(전투·등급·종족), 4장(배속 규칙)
 // 2.4: 끝나지 않는 전투. 지금 웨이브를 반복 파밍하고, 보스 도전에 성공하면 다음 웨이브로.
+// 2.6: 그 웨이브에서 50명을 쓰러뜨려야 보스 도전 가능. 마왕이 쓰러지면 이전 웨이브로 (생존 적 1,000은 출현만 멈춤).
+//      opts.tower = 층 → 용사의 탑 전투 (보스 하나, 60초)
 //      쓰러뜨린 적의 골드·보석은 this.earned 에 쌓이고 app이 바로 지갑으로 옮긴다.
 (function (T) {
   'use strict';
@@ -18,7 +20,8 @@
       this.enemies = []; this.alive = 0; this.proj = []; this.areas = []; this.minions = []; this.skeletons = []; this.fams = [];
       this.kills = { normal: 0, elite: 0, boss: 0 }; this.raceKills = {}; this.events = [];
       this.over = false; this.result = null; this.nextId = 1; this.boss = null; this.seenRaces = new Set(); this.alert = 0;
-      this.mode = 'farm'; this.bossT = 0; this.auto = !!opts.auto; this.autoT = D.STAGE.autoDelay; this.loops = 0;
+      this.mode = 'farm'; this.bossT = 0; this.auto = !!opts.auto; this.autoT = D.STAGE.autoDelay; this.loops = 0; this.wk = 0;
+      this.tower = opts.tower || 0; this.done = null;
       this.earned = { gold: 0, gems: 0 }; this.cleared = [];          // cleared: 이번에 처음 넘은 웨이브 (app이 가져간다)
       const O = { x: F.overlordX, y: F.overlordY };
       this.ov = { ...O, castOff: 0, hp: stats.hp, maxHp: stats.hp, down: 0, cd: 0.5, castT: 0, shield: 0, shieldCd: 3, undyingCd: 0, frenzyT: 0 };
@@ -27,6 +30,7 @@
       (formation || []).slice(0, stats.minionSlots).forEach((id, i) => this.minions.push(this.makeMinion(id, i)));
       this.passiveFams = stats.famPassive || [];
       this.fams = stats.famActive.map((f, i) => ({ ...f, t: f.cd * (0.3 + 0.2 * i), ang: i * 2.1 }));
+      if (this.tower) { this.startTower(); return; }
       this.emit({ type: 'nox', key: 'start' });
       this.startWave(Math.max(1, Math.min(B.maxWave, opts.wave || 1)));
     }
@@ -47,8 +51,8 @@
     // ───────── 웨이브 ─────────
     startWave(w) {
       const fresh = w !== this.wave;
-      w = Math.min(w, B.maxWave); this.wave = w; this.waveT = 0; if (fresh) { this.loops = 0; this.autoT = D.STAGE.autoDelay; } else this.loops++;
-      const n = D.waveCount(w), ne = D.eliteCount(w), bt = D.bossTier(w);
+      w = Math.min(w, B.maxWave); this.wave = w; this.waveT = 0; if (fresh) { this.loops = 0; this.wk = 0; this.autoT = D.STAGE.autoDelay; } else this.loops++;
+      const n = D.farmCount(w), ne = D.eliteCount(w), bt = D.bossTier(w);
       this.waveLen = B.waveTime * B.spawnFrac;
       const interval = this.waveLen / n;
       const races = Object.keys(D.RACES).filter((r) => D.RACES[r].first <= w);
@@ -70,16 +74,50 @@
       if (fresh) this.emit({ type: 'wave', n: w, boss: bt });
     }
     // ───────── 보스 도전 ─────────
-    canChallenge() { return this.mode === 'farm' && this.wave < B.maxWave; }
+    need() { return Math.max(30, D.STAGE.killsToBoss - (this.st.killsReq || 0)); }   // 보스 도전에 필요한 처치 수 (연구 「도발」)
+    canChallenge() { return this.mode === 'farm' && !this.tower && this.wave < B.maxWave && this.wk >= this.need(); }
+    clearField() {
+      for (const e of this.enemies) e.dead = true;
+      this.enemies.length = 0; this.alive = 0; this.queue = []; this.proj.length = 0; this.areas.length = 0; this.boss = null;
+      this.emit({ type: 'clearfield' });
+    }
+    // 지도: 이미 연 웨이브로 바로 이동 (보스전 중이면 포기)
+    goWave(w) {
+      w = Math.max(1, Math.min(B.maxWave, w | 0));
+      this.clearField(); this.mode = 'farm'; this.bossT = 0;
+      this.wave = 0; this.startWave(w);
+    }
+    // 용사의 탑: 그 층의 수문장 하나와 60초 대결
+    startTower() {
+      const f = this.tower, w = D.TOWER.wave(f); this.wave = w; this.queue = []; this.waveLen = 1e9;
+      const races = Object.keys(D.RACES).filter((r) => D.RACES[r].first <= w);
+      const def = this.defFor(races[f % races.length], 'boss');
+      this.mode = 'boss'; this.bossT = D.TOWER.time;
+      this.spawn({ def, tier: f % 10 === 0 ? 'big' : 'gate', gate: true });
+      const e = this.boss;
+      e.hp = e.maxHp = D.towerHp(f);
+      e.atk = B.enemy.atk * D.atkScale(w) * 3 * D.TOWER.atkMul; e.y = 420; e.mul = 1;
+      e.name = `용사의 탑 ${f}층 · ${def.name}`;
+      this.emit({ type: 'nox', key: 'tower' });
+    }
+    endTower(win) { if (this.done) return; this.done = win ? 'win' : 'lose'; this.emit({ type: win ? 'towerwin' : 'towerlose', floor: this.tower }); }
+    // 마왕이 쓰러짐 → 이전 웨이브로 물러나 계속 사냥 (자동 도전 꺼짐)
+    defeat() {
+      const ov = this.ov; ov.hp = ov.maxHp; ov.down = 0; ov.shield = 0;
+      if (this.tower) { this.endTower(false); return; }
+      const w = this.wave, to = Math.max(1, w - 1);
+      this.clearField(); this.mode = 'farm'; this.bossT = 0; this.auto = false;
+      for (const m of this.minions) { m.dead = false; m.hp = m.maxHp; }
+      this.emit({ type: 'defeat', from: w, to }); this.emit({ type: 'nox', key: 'defeat' });
+      this.wave = 0; this.startWave(to);
+    }
     challenge() {
       if (!this.canChallenge()) return false;
       const w = this.wave, tier = D.bossTier(w) || 'gate', mul = D.STAGE.bossMul[tier];
-      for (const e of this.enemies) e.dead = true;                   // 필드를 비우고 일대일
-      this.enemies.length = 0; this.alive = 0; this.queue = []; this.proj.length = 0; this.areas.length = 0;
-      this.emit({ type: 'clearfield' });
+      this.clearField();                                              // 필드를 비우고 일대일
       const races = Object.keys(D.RACES).filter((r) => D.RACES[r].first <= w);
       const def = this.defFor(races[Math.floor(this.rnd() * races.length)], 'boss');
-      this.mode = 'boss'; this.bossT = D.STAGE.bossTime;
+      this.mode = 'boss'; this.bossT = D.STAGE.bossTime + (this.st.bossTime || 0);
       this.spawn({ def, tier, gate: true });
       const e = this.boss;
       e.hp = e.maxHp = B.enemy.hp * D.hpScale(w) * (D.STAGE.bossBase + D.STAGE.bossPerN * D.waveCount(w)) * mul * D.STAGE.bossHard(w);
@@ -98,17 +136,10 @@
         this.startWave(w + 1);
       } else {
         if (e && !e.dead) { e.dead = true; this.alive = Math.max(0, this.alive - 1); }
-        this.boss = null; this.auto = false;
+        this.boss = null;
         this.emit({ type: 'bossfail', wave: w }); this.emit({ type: 'nox', key: 'fail' });
-        this.startWave(w); this.loops = 0;
+        this.startWave(w); this.loops = 0; this.wk = 0;               // 그 웨이브에서 다시 50명을 잡으면 또 도전 (자동 도전은 유지)
       }
-    }
-    pushback() {
-      const w = this.wave, back = Math.max(1, Math.floor(w * D.STAGE.pushback));
-      for (const e of this.enemies) e.dead = true;
-      this.enemies.length = 0; this.alive = 0; this.queue = []; this.proj.length = 0; this.boss = null; this.mode = 'farm'; this.auto = false;
-      this.emit({ type: 'clearfield' }); this.emit({ type: 'pushback', from: w, to: Math.max(1, w - back) }); this.emit({ type: 'nox', key: 'pushback' });
-      this.startWave(Math.max(1, w - back));
     }
     gainMul(kind) { const st = this.st; return (1 + (kind === 'gems' ? st.gemPct : st.goldPct)) * (1 + st.settleBonus); }
     defFor(race, tier) { return D.ENEMIES.find((e) => e.race === race && e.tier === tier); }
@@ -134,7 +165,6 @@
       this.enemies.push(e); this.alive++;
       if (isBoss) { this.boss = e; this.emit({ type: 'boss', e }); }
       if (def.race !== 'holy' && !this.seenRaces.has(def.race)) { this.seenRaces.add(def.race); if (this.seenRaces.size > 1) this.emit({ type: 'nox', key: 'newRace', name: D.RACES[def.race].name }); }
-      if (this.alive > B.aliveLimit) this.pushback();                  // 1,001이 되는 순간 → 뒤로 밀려남
     }
     finish(reason) {
       if (this.over) return;
@@ -145,21 +175,27 @@
 
     // ───────── 한 단계 ─────────
     step(dt) {
-      if (this.over) return;
+      if (this.over || this.done) return;
       this.t += dt; this.waveT += dt;
-      while (this.queue.length && this.queue[0].t <= this.waveT && !this.over) this.spawn(this.queue.shift());
+      if (this.tower) {
+        this.bossT -= dt;
+        if (!this.boss) this.endTower(true); else if (this.bossT <= 0) this.endTower(false);
+        if (this.done) return;
+      }
+      while (this.queue.length && this.queue[0].t <= this.waveT && this.alive < B.aliveLimit) this.spawn(this.queue.shift());   // 1,000명이면 출현만 멈춘다
       if (this.over) return;
       // 빠른 진행 (설정): 필드가 비면 다음 적을 바로 부른다
       if (this.fast && this.alive === 0 && this.mode === 'farm') {
         this.fastGap -= dt;
         if (this.fastGap <= 0) { this.fastGap = 0.6; if (this.queue.length) { const shift = this.queue[0].t - this.waveT; for (const q of this.queue) q.t -= shift; } else this.waveT = this.waveLen; }
       } else this.fastGap = 0.6;
-      if (this.mode === 'boss') {
+      if (this.tower) { /* 위에서 처리 */ }
+      else if (this.mode === 'boss') {
         this.bossT -= dt;
         if (!this.boss) this.bossResult(true); else if (this.bossT <= 0) this.bossResult(false);
       } else {
         if (!this.queue.length && this.waveT >= this.waveLen) this.startWave(this.wave);   // 같은 웨이브 반복 (파밍)
-        if (this.auto && this.wave < B.maxWave) { this.autoT -= dt; if (this.autoT <= 0) { this.autoT = D.STAGE.autoDelay; this.challenge(); } }
+        if (this.auto && this.canChallenge()) { this.autoT -= dt; if (this.autoT <= 0) { this.autoT = D.STAGE.autoDelay; this.challenge(); } }
       }
       this.updateOverlord(dt); this.updateNox(dt); this.updateFams(dt);
       for (const m of this.minions) this.updateMinion(m, dt);
@@ -208,6 +244,7 @@
     // ───────── 피해 ─────────
     damage(e, dmg, o = {}) {
       if (e.dead || dmg <= 0) return 0;
+      if (this.tower && this.st.towerDmg) dmg *= 1 + this.st.towerDmg;
       if (!o.dot && e.evade && this.rnd() < e.evade) { this.emit({ type: 'miss', x: e.x, y: e.y - 40 }); return 0; }
       if (e.shieldOn && e.shieldT < 1) { this.emit({ type: 'block', x: e.x, y: e.y - 40 }); return 0; }
       let m = 1 - e.armor;
@@ -230,6 +267,7 @@
       e.dead = true; this.alive--;
       const cat = e.isBoss ? 'boss' : e.tier === 'elite' ? 'elite' : 'normal';
       this.kills[cat]++; this.raceKills[e.race] = (this.raceKills[e.race] || 0) + 1;
+      if (!e.gate && this.mode === 'farm') { this.wk++; if (this.wk === this.need() && this.wave < B.maxWave) this.emit({ type: 'ready', wave: this.wave }); }
       if (!e.gate) { const k = (D.REWARD.tierMul[e.tier] || 5) * (e.tier === 'elite' ? 1 + this.st.eliteReward : 1); this.earned.gold += D.REWARD.gold(this.wave) * k * this.gainMul(); this.earned.gems += D.REWARD.gems(this.wave) * k * this.gainMul('gems'); }
       this.emit({ type: 'death', e });
       if (e === this.boss) { this.boss = null; this.emit({ type: 'bossdown', e }); }
@@ -275,7 +313,7 @@
       ov.hp -= dmg;
       if (ov.hp <= 0) {
         if (st.undying && ov.undyingCd <= 0) { ov.hp = 1; ov.undyingCd = 60; this.emit({ type: 'undying' }); return; }
-        ov.hp = 0; ov.down = B.downTime; this.emit({ type: 'down' }); this.emit({ type: 'nox', key: 'down' });
+        ov.hp = 0; this.emit({ type: 'down' }); this.defeat();
       }
     }
     hitMinion(m, dmg) {

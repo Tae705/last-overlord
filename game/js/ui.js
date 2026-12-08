@@ -2,12 +2,12 @@
 // 세로 1080×1920 기준, 손가락 터치 우선 (버튼 최소 112px ≈ 휴대폰에서 40pt).
 (function (T) {
   'use strict';
-  const D = T.DATA, M = T.META, fmt = T.Render.fmt;
+  const D = T.DATA, M = T.META, fmt = T.Render.fmt, kfmt = T.Render.kfmt;
   const ART = '../art/';
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const n0 = (v) => Math.round(v).toLocaleString('ko-KR');
-  const big = (v) => (v >= 1e6 ? fmt(v) : n0(v));
+  const big = (v) => kfmt(v);                 // 한국식 단위 (9999경 9999조)
   const pct = (v, d = 1) => (v * 100).toFixed(d).replace(/\.0+$/, '') + '%';
   let app = null, screenEl = null, cleanup = null, onTick = null;
 
@@ -33,7 +33,7 @@
     if (prev == null || v === prev) return;
     const up = v > prev, el = document.createElement('div');
     el.className = 'cp-pop ' + (up ? 'up' : 'dn');
-    el.innerHTML = `<span>전투력</span><b class="num">${n0(v)}</b><em class="num">${up ? '▲' : '▼'} ${n0(Math.abs(v - prev))}</em>`;
+    el.innerHTML = `<span>전투력</span><b class="num">${big(v)}</b><em class="num">${up ? '▲' : '▼'} ${big(Math.abs(v - prev))}</em>`;
     $('#stage').appendChild(el); setTimeout(() => el.remove(), 1900);
   }
   const commit = () => { app.save(); app.refreshBattle(); cpPop(); };
@@ -82,16 +82,18 @@
     const p = app.p;
     const readyR = D.RESEARCH.some((n) => M.nodeState(p, n).state === 'ready');
     const canSyn = D.SYNTH.need.some((k, g) => M.spareOf(p, g) >= k);
-    const st = app.stats(), achN = M.achReady(p), mineOn = M.mineOpen(p);
+    const st = app.stats(), achN = M.achReady(p), mineOn = M.mineOpen(p), dexN = M.dexReady(p).length;
     const items = [
       ['research', '연구', 'NOX 연구', readyR], ['formation', '부하 편성', `${p.formation.length} / ${st.minionSlots}`],
       ['equip', '장비', canSyn ? '합성 가능' : `조각 ${big(p.shards)}`, canSyn], ['gacha', '소환', '장비 · 사역마', p.gems >= D.GACHA.cost10],
       ['familiar', '사역마', `${Object.keys(p.familiars).length}마리`], ['mount', '탈것', M.lvOf(p, 't3') ? `${Object.keys(p.mounts || {}).length}종 보유` : '시대 3 해금'],
       ['mine', '광산', mineOn ? `Lv ${p.mine.gold} · ${p.mine.gem}` : `W${D.MINE.unlockWave} 해금`, mineOn && p.gold >= Math.min(D.MINE.gold.cost(p.mine.gold), D.MINE.gem.cost(p.mine.gem)), !mineOn],
       ['ach', '업적', achN ? `보상 ${achN}개` : '보석 보상', achN > 0],
+      ['map', '지도', `최고 W${n0(M.maxWaveOpen(p))}`], ['tower', '용사의 탑', p.tower >= D.TOWER.floors ? '완전 정복' : `${p.tower + 1}층 도전`, p.tower < D.TOWER.floors && M.combatPower(p) >= D.towerRec(p.tower + 1)],
+      ['shop', '상점', '골드 ↔ 보석'], ['dex', '도감', dexN ? `보상 ${dexN}개` : `${M.dexOwned(p).length}종 등록`, dexN > 0],
     ];
     const b = app.battle;
-    const line = p.bestWave <= 1 && p.record.normal < 20 ? '마왕님, 전장에서는 적을 쓰러뜨릴 때마다 재화가 바로 들어옵니다. 준비되면 보스에 도전하십시오.' : achN ? '받지 않은 업적 보상이 있습니다. 보석을 챙기십시오.' : readyR ? '연구할 수 있는 항목이 있습니다. 전투는 뒤에서 계속되고 있습니다.' : pick(D.NOX.start);
+    const line = p.bestWave <= 1 && p.record.normal < 20 ? `마왕님, 적을 쓰러뜨릴 때마다 재화가 바로 들어옵니다. 한 웨이브에서 ${D.STAGE.killsToBoss}명을 쓰러뜨리면 보스에 도전할 수 있습니다.` : achN ? '받지 않은 업적 보상이 있습니다. 보석을 챙기십시오.' : readyR ? '연구할 수 있는 항목이 있습니다. 전투는 뒤에서 계속되고 있습니다.' : pick(D.NOX.start);
     lastCP = M.combatPower(p);
     mount(`<div class="scr lobby">
       <div class="glow"></div><img class="key" src="${ART}illustration/overlord_keyart.png" alt=""><div class="fade"></div>
@@ -103,7 +105,7 @@
         <div class="menu-grid">${items.map(([k, t, s2, dot, lock]) => `<button class="mbtn ${lock ? 'lock' : ''}" data-act="go" data-arg="${k}"><span class="ico"><i></i></span><b>${t}</b><small>${s2}</small>${dot ? '<i class="dot"></i>' : ''}</button>`).join('')}</div>
       </div>
       <div class="lobby-stats">
-        <div class="cp-big"><span>전투력</span><b class="num">${n0(lastCP)}</b></div>
+        <div class="cp-big"><span>전투력</span><b class="num">${big(lastCP)}</b></div>
         <div><span>현재 웨이브</span><b class="num" id="lbW2">${n0(b ? b.wave : p.wave)}</b></div>
         <div><span>최고 웨이브</span><b class="num">${n0(p.bestWave)}</b></div>
         <div><span>시대</span><b class="num">${p.era}</b></div>
@@ -143,6 +145,105 @@
     const re = () => mount(html(), { up: (k) => { if (M.upgradeMine(p, k)) { app.save(); toast(`${D.MINE[k].name} Lv.${p.mine[k]}`); re(); } else toast('골드가 부족합니다.', true); } });
     re();
     onTick = () => { for (const bt of $$('[data-act="up"]', screenEl)) { const c = +bt.dataset.cost; if (c && p.mine[bt.dataset.arg] < D.MINE.max) { const ok = p.gold >= c; if (bt.disabled === ok) { bt.disabled = !ok; bt.className = 'btn ' + (ok ? 'btn-primary' : 'btn-ghost'); } } } };
+  }
+
+  // ───────── 지도 ─────────
+  // 100웨이브씩 한 지역. 연 웨이브까지 아무 곳이나 골라 그 웨이브에서 사냥한다.
+  function mapScr() {
+    const p = app.p, top = M.maxWaveOpen(p);
+    const LANDS = ['인간 왕국 변경', '엘프의 숲', '드워프 산맥', '수인 대초원', '마도 도시', '천상의 계단', '기계 요새', '성역의 문', '세계의 끝', '신의 옥좌'];
+    const regionName = (start) => `${LANDS[Math.min(9, Math.floor((start - 1) / 1000))]} ${Math.floor(((start - 1) % 1000) / 100) + 1}구역`;
+    let sel = Math.floor((app.battle.wave - 1) / 100);
+    function html() {
+      const cw = app.battle.wave, nReg = Math.floor((top - 1) / 100) + 1;
+      const regs = [];
+      for (let i = nReg - 1; i >= 0; i--) {
+        const a = i * 100 + 1, z = Math.min(i * 100 + 100, top), done = z === i * 100 + 100 && top > z;
+        regs.push(`<button class="reg ${i === sel ? 'on' : ''} ${cw >= a && cw <= i * 100 + 100 ? 'here' : ''}" data-act="reg" data-arg="${i}"><b class="num">W${n0(a)}–${n0(i * 100 + 100)}</b><small>${regionName(a)} · ${done ? '돌파' : `${n0(z - a + 1)} / 100`}</small></button>`);
+      }
+      const a = sel * 100 + 1, cells = [];
+      for (let w = a; w < a + 100; w++) {
+        const open = w <= top, bt = D.bossTier(w);
+        cells.push(`<button class="wv ${w === cw ? 'cur' : ''} ${bt ? 'bt-' + bt : ''}" data-act="wave" data-arg="${w}" ${open ? '' : 'disabled'}>${n0(w)}</button>`);
+      }
+      return `<div class="scr">${head('지도', 'WORLD MAP', p)}
+        <div class="map-wrap">
+          <section class="panel map-top nox-top"><div><span class="hint">지금 사냥 중</span><b class="num">W${n0(cw)}</b></div><div><span class="hint">갈 수 있는 최고</span><b class="num">W${n0(top)}</b></div>
+            <button class="btn btn-primary btn-sm" data-act="wave" data-arg="${top}" ${cw === top ? 'disabled' : ''}>최고 웨이브로</button></section>
+          <p class="hint map-hint">웨이브를 누르면 그곳으로 이동해 사냥합니다. 보스 도전은 이동한 웨이브에서 ${D.STAGE.killsToBoss}명을 쓰러뜨린 뒤 할 수 있습니다. <span class="lg"><i class="bt-mid"></i>중보스 <i class="bt-big"></i>대보스 <i class="bt-legend"></i>전설</span></p>
+          <div class="map-body"><div class="regs scroll-y" data-keep="regs">${regs.join('')}</div><div class="wgrid">${cells.join('')}</div></div>
+        </div></div>`;
+    }
+    const re = () => mount(html(), { reg: (i) => { sel = +i; re(); }, wave: (w) => app.goWave(+w) });
+    re();
+  }
+
+  // ───────── 용사의 탑 ─────────
+  function tower() {
+    const p = app.p;
+    function html() {
+      const cp = M.combatPower(p), nx = Math.min(D.TOWER.floors, p.tower + 1), all = p.tower >= D.TOWER.floors;
+      const rows = [];
+      for (let f = D.TOWER.floors; f >= 1; f--) {
+        const rec = D.towerRec(f), st = f <= p.tower ? 'done' : f === nx ? 'next' : 'lock';
+        rows.push(`<div class="tf ${st} ${f % 10 === 0 ? 'ten' : ''}" ${st === 'next' ? 'id="tfNext"' : ''}><b class="num fl">${f}<small>층</small></b>
+          <div class="tf-rec"><span class="hint">추천 전투력</span><b class="num ${cp >= rec ? 'ok' : 'no'}">${big(rec)}</b></div>
+          <div class="tf-rw">${coin}<span class="num">${big(D.TOWER.gold(f))}</span> ${gem}<span class="num">${big(D.TOWER.gems(f))}</span></div>
+          <div class="tf-st">${st === 'done' ? '돌파' : st === 'next' ? `<button class="btn btn-primary btn-sm" data-act="go">도전</button>` : '잠김'}</div></div>`);
+      }
+      const rec = D.towerRec(nx);
+      return `<div class="scr">${head('용사의 탑', 'TOWER OF HEROES', p)}
+        <div class="tw-wrap">
+          <section class="panel tw-top nox-top"><div class="tw-art"><i></i><b class="num">${all ? 'MAX' : nx + 'F'}</b></div>
+            <div class="tw-info"><h3>${all ? '용사의 탑 완전 정복' : `${nx}층 — 수문장`}</h3>
+              <div class="kv"><span>추천 전투력</span><b class="num ${cp >= rec ? 'ok' : 'no'}">${big(rec)}</b></div>
+              <div class="kv"><span>내 전투력</span><b class="num">${big(cp)}</b></div>
+              <div class="kv"><span>첫 돌파 보상</span><b class="num">${coin} ${big(D.TOWER.gold(nx))} · ${gem} ${big(D.TOWER.gems(nx))}</b></div>
+              ${all ? '' : `<button class="btn btn-primary" data-act="go">${nx}층 도전 · 60초</button>`}</div></section>
+          <p class="hint">${D.TOWER.floors}층까지. 층마다 수문장을 60초 안에 쓰러뜨리면 돌파합니다. 10층마다 보상 3배. 도전하는 동안 전장 사냥은 잠시 멈춥니다. (돌파 ${p.tower} / ${D.TOWER.floors})</p>
+          <div class="tf-list scroll-y" data-keep="tower">${rows.join('')}</div>
+        </div></div>`;
+    }
+    mount(html(), { go: () => app.startTower(p.tower + 1) }, (root) => {
+      const list = $('.tf-list', root), nx = $('#tfNext', root);
+      if (list && nx && !list.dataset.scrolled) { list.scrollTop = nx.offsetTop - list.clientHeight / 2; list.dataset.scrolled = 1; }
+    });
+  }
+  function towerResult(f, win, r) {
+    const p = app.p, more = win && f < D.TOWER.floors;
+    modal(`<div class="dlg panel nox-top"><h2>${win ? `${f}층 돌파!` : `${f}층 도전 실패`}</h2>
+      ${win ? `<div class="rewards"><div class="reward">${coin}<span class="num">${big(r.gold)}</span></div><div class="reward">${gem}<span class="num">${big(r.gems)}</span></div></div>`
+        : `<p class="hint">시간 안에 수문장을 쓰러뜨리지 못했습니다. 추천 전투력 <b class="num">${big(D.towerRec(f))}</b> · 내 전투력 <b class="num">${big(M.combatPower(p))}</b></p>`}
+      <div class="acts">${more ? `<button class="btn btn-primary" data-act="next">${f + 1}층 도전</button>` : !win ? '<button class="btn btn-primary" data-act="again">다시 도전</button>' : ''}<button class="btn btn-ghost" data-act="close">확인</button></div></div>`,
+    { close: () => { closeModal(); tower(); }, next: () => { closeModal(); app.startTower(f + 1); }, again: () => { closeModal(); app.startTower(f); } });
+  }
+
+  // ───────── 상점: 골드 ↔ 보석 ─────────
+  function shop() {
+    const p = app.p;
+    function html() {
+      const sh = M.shopState(p), price = M.buyPrice(p), left = D.SHOP.buyMax - sh.buy, sell = D.SHOP.sell(p.bestWave), canSell = Math.floor(p.gems / D.SHOP.pack);
+      return `<div class="scr">${head('상점', 'SHOP', p)}
+        <div class="shop-wrap scroll-y" data-keep="shop">
+          ${noxEye('골드와 보석을 서로 바꿉니다. 값은 최고 웨이브에 따라 오릅니다.')}
+          <section class="panel shop-card"><div class="sc-ico gemi"><i></i></div><div class="sc-body">
+            <h3>보석 ${D.SHOP.pack}개 구매</h3>
+            <div class="kv"><span>가격</span><b class="num">${coin} ${big(price)}</b></div>
+            <div class="kv"><span>오늘 남은 구매</span><b class="num">${left} / ${D.SHOP.buyMax}</b></div>
+            <p class="hint">살 때마다 값이 ${Math.round((D.SHOP.buyGrow - 1) * 100)}%씩 오르고, 매일 자정에 처음 값으로 돌아갑니다.</p>
+            <button class="btn btn-primary" data-act="buy" ${left > 0 && p.gold >= price ? '' : 'disabled'}>${left > 0 ? `구매 · ${coin} <span class="num">${big(price)}</span>` : '오늘은 모두 샀습니다'}</button></div></section>
+          <section class="panel shop-card"><div class="sc-ico gold"><i></i></div><div class="sc-body">
+            <h3>보석 ${D.SHOP.pack}개 판매</h3>
+            <div class="kv"><span>받는 골드</span><b class="num">${coin} ${big(sell)}</b></div>
+            <div class="row2"><button class="btn btn-ghost" data-act="sell" data-arg="1" ${canSell >= 1 ? '' : 'disabled'}>${D.SHOP.pack}개 판매</button><button class="btn btn-ghost" data-act="sell" data-arg="10" ${canSell >= 10 ? '' : 'disabled'}>${n0(D.SHOP.pack * 10)}개 판매</button></div></div></section>
+        </div></div>`;
+    }
+    const re = () => mount(html(), {
+      buy: () => { if (M.buyGems(p)) { app.save(); toast(`보석 +${D.SHOP.pack}`); re(); } else toast('골드가 부족합니다.', true); },
+      sell: (n) => { const g = M.sellGems(p, +n); if (g) { app.save(); toast(`골드 +${n0(g)}`); re(); } },
+    });
+    re();
+    let last = ''; onTick = () => { const k = (p.gold >= M.buyPrice(p)) + '|' + Math.floor(p.gems / D.SHOP.pack); if (last && k !== last) re(); last = k; };
   }
 
   // ───────── 업적 ─────────
@@ -467,7 +568,7 @@
       pull: (n) => {
         const res = M.pull(p, tab, +n); if (!res) { toast('보석이 부족합니다.', true); return; }
         if (tab === 'equip') gained();
-        else { if (!p.famEquip.length) { const k = Object.keys(p.familiars)[0]; if (k) M.toggleFamiliar(p, k); } commit(); }
+        else { if (!M.afterFam(p) && !p.famEquip.length) { const k = Object.keys(p.familiars)[0]; if (k) M.toggleFamiliar(p, k); } commit(); }
         re();
         const best = Math.max(...res.map((r) => r.g));
         showCards(res, best >= 4 ? '고등급 반응 감지. 훌륭합니다, 마왕님.' : best >= 2 ? '쓸 만한 결과입니다.' : '연산 결과를 정리했습니다.', re);
@@ -498,10 +599,11 @@
           <div class="desc">${def.desc}</div>
           <div class="kv"><span>등급·레벨 배율</span><b class="num">×${pow.toFixed(2)}</b></div>
           <div class="kv"><span>레벨</span><b class="num">${f.lv} / ${maxLv}</b></div>
+          <div class="kv"><span>보유 효과 (장착하지 않아도)</span><b class="num">${posTxt(M.dexPos('f:' + f.id + ':' + f.g))}</b></div>
           <div><div class="sbar"><i style="width:${f.lv >= maxLv ? 100 : (f.exp / D.famExpNeed(f.lv)) * 100}%;background:var(--secondary)"></i></div><div class="hint" style="margin-top:8px">${f.lv >= maxLv ? '최대 레벨' : `경험치 ${f.exp} / ${D.famExpNeed(f.lv)} · 같은 사역마를 또 뽑으면 경험치가 됩니다.`}</div></div>
           <div class="acts">${on ? '<button class="btn btn-ghost" data-act="toggle">장착 해제</button>' : '<button class="btn btn-primary" data-act="toggle">장착하기</button>'}</div>`;
       }
-      return `<div class="scr">${head('사역마', 'FAMILIARS', p, `<div class="chip"><span>도감</span><b class="num">${owned.size} / ${D.FAMILIARS.length}</b></div>`)}
+      return `<div class="scr">${head('사역마', 'FAMILIARS', p, `<div class="chip"><span>종류</span><b class="num">${owned.size} / ${D.FAMILIARS.length}</b></div><button class="btn btn-primary btn-sm" data-act="auto" style="margin-left:auto">자동 장착</button>`)}
         <section class="panel fam-panel">
           <h4 class="hint">장착 슬롯 ${p.famEquip.length} / ${s.famSlots}</h4><div class="fam-equip">${eq}</div>
           <div class="scroll-y" data-keep="famgrid"><div class="fam-grid">${grid}</div>
@@ -509,8 +611,52 @@
         </section>
         <aside class="idetail fdet panel nox-top scroll-y grade-${f ? f.g : 0}">${det}</aside></div>`;
     }
-    const handlers = { sel: (k) => { selKey = k; re(); }, toggle: () => { M.toggleFamiliar(p, selKey); commit(); re(); } };
+    const handlers = { sel: (k) => { selKey = k; re(); }, toggle: () => { M.toggleFamiliar(p, selKey); commit(); re(); },
+      auto: () => { const ch = M.autoFam(p); commit(); toast(ch ? '전투력이 가장 오르는 사역마로 바꿨습니다.' : '이미 가장 강한 사역마를 데리고 있습니다.'); selKey = p.famEquip[0] || selKey; re(); } };
     const re = () => mount(html(), handlers);
+    re();
+  }
+
+  // ───────── 도감 ─────────
+  // 장비(부위 × 시대 × 등급)와 사역마(종류 × 등급). 처음 얻으면 보석, 가지고만 있어도 보유 효과.
+  const POS_NAME = { atkPct: '공격력', hpPct: '체력', aspdPct: '공격 속도', dotPct: '지속 피해', goldPct: '골드 획득', gemPct: '보석 획득', critDmg: '치명타 피해', minionAspd: '부하 공격 속도' };
+  const posTxt = (o) => Object.entries(o).map(([k, v]) => `${POS_NAME[k] || k} +${pct(v, 1)}`).join(' · ');
+  function dex(tab = 'equip') {
+    const p = app.p; let sel = null;
+    function html() {
+      const own = new Set(M.dexOwned(p)), ready = M.dexReady(p), readyG = ready.reduce((a, k) => a + M.dexGems(k), 0), tot = M.dexBonus(p);
+      const nE = D.SLOTS.reduce((a, sl) => a + (6 - (sl.era || 1)), 0) * D.GRADES.length, nF = D.FAMILIARS.length * D.GRADES.length;
+      const cnt = (pre) => [...own].filter((k) => k[0] === pre).length;
+      const cell = (key, img, g) => { const has = own.has(key), rd = has && !p.dex[key];
+        return `<button class="dx grade-${g} ${has ? 'has' : ''} ${rd ? 'rd' : ''} ${sel === key ? 'sel' : ''}" data-act="sel" data-arg="${key}">${img}${rd ? '<i class="dot"></i>' : ''}</button>`; };
+      let body = '';
+      if (tab === 'equip') {
+        body = D.SLOTS.map((sl) => `<div class="dx-blk"><h4>${sl.name}</h4><div class="dx-row"><span class="hint"></span>${D.GRADES.map((g) => `<span class="gh" style="color:${g.color}">${g.name}</span>`).join('')}</div>${[1, 2, 3, 4, 5].filter((era) => era >= (sl.era || 1)).map((era) =>
+          `<div class="dx-row"><span class="hint">시대 ${era}</span>${D.GRADES.map((_, g) => cell(`e:${sl.id}:${era}:${g}`, `<img src="${iconSrc(sl.id)}" alt="">`, g)).join('')}</div>`).join('')}</div>`).join('');
+      } else {
+        body = `<div class="dx-blk"><div class="dx-row"><span class="hint"></span>${D.GRADES.map((g) => `<span class="gh" style="color:${g.color}">${g.name}</span>`).join('')}</div>${D.FAMILIARS.map((f) =>
+          `<div class="dx-row"><span class="hint fn">${f.name}</span>${D.GRADES.map((_, g) => cell(`f:${f.id}:${g}`, spr2(famSrc(f.id)), g)).join('')}</div>`).join('')}</div>`;
+      }
+      let det = '<p class="hint">칸을 누르면 보유 효과와 보상을 볼 수 있습니다. 빨간 점은 받을 보석이 있는 칸입니다.</p>';
+      if (sel) {
+        const q = sel.split(':'), has = own.has(sel), g = +q[q.length - 1];
+        const nm = q[0] === 'e' ? M.itemName({ slot: q[1], era: +q[2] }) : D.FAMILIAR[q[1]].name;
+        det = `<div class="dx-det"><b class="grade-${g} gname">${D.GRADES[g].name} · ${nm}${q[0] === 'e' ? ` (시대 ${q[2]})` : ''}</b>
+          <div class="kv"><span>보유 효과</span><b class="num">${posTxt(M.dexPos(sel))}</b></div>
+          <div class="kv"><span>첫 획득 보상</span><b class="num">${gem} ${n0(M.dexGems(sel))}</b></div>
+          ${!has ? '<p class="hint">아직 얻지 못했습니다. 소환이나 합성으로 얻으면 등록됩니다.</p>' : p.dex[sel] ? '<p class="hint" style="color:var(--primary)">보상을 받았습니다. 보유 효과 적용 중.</p>' : '<button class="btn btn-primary btn-sm" data-act="claim">보석 받기</button>'}</div>`;
+      }
+      return `<div class="scr">${head('도감', 'COLLECTION', p, `<button class="tab ${tab === 'equip' ? 'on' : ''}" data-act="tab" data-arg="equip">장비 ${cnt('e')}/${nE}</button><button class="tab ${tab === 'fam' ? 'on' : ''}" data-act="tab" data-arg="fam">사역마 ${cnt('f')}/${nF}</button>`)}
+        <section class="panel dx-sum nox-top"><div><span class="hint">보유 효과 합계</span><b class="num">${posTxt(tot) || '없음'}</b></div><button class="btn btn-primary btn-sm" data-act="all" ${readyG ? '' : 'disabled'}>모두 받기${readyG ? `<small>${gem}<span class="num">${big(readyG)}</span></small>` : ''}</button></section>
+        <div class="dx-list scroll-y" data-keep="dex-${tab}">${body}</div>
+        <aside class="panel dx-foot">${det}</aside></div>`;
+    }
+    const re = () => mount(html(), {
+      tab: (t) => { tab = t; sel = null; re(); },
+      sel: (k) => { sel = k; re(); },
+      claim: () => { const g = M.claimDex(p, sel); if (g) { app.save(); toast(`도감 등록 · 보석 +${n0(g)}`); re(); } },
+      all: () => { const g = M.claimAllDex(p); if (g) { app.save(); toast(`도감 등록 ${'보상'} · 보석 +${n0(g)}`); re(); } },
+    });
     re();
   }
 
@@ -555,15 +701,17 @@
   const SPEEDS = [1, 2, 3, 5];
   const hud = {
     el: null, last: {}, noxT: 0,
-    build(st) {
-      const el = $('#hud'); this.el = el; this.last = {}; this.noxT = 0;
+    build(st, tower) {
+      const el = $('#hud'); this.el = el; this.last = {}; this.noxT = 0; this.tower = tower || 0;
       el.innerHTML = `
-        <div class="h-wave"><div class="w"><small>WAVE</small><span class="num" id="hW">1</span></div><div class="wbar"><i id="hWb"></i></div><div class="sub"><div id="hT" class="num"></div><div>시대 ${st.era} · 최고 <b class="num" id="hBest"></b></div></div></div>
+        <div class="h-wave"><div class="w"><small>${tower ? 'FLOOR' : 'WAVE'}</small><span class="num" id="hW">1</span></div><div class="wbar"><i id="hWb"></i></div><div class="sub"><div id="hT" class="num"></div><div>시대 ${st.era} · 최고 <b class="num" id="hBest"></b></div></div></div>
         <div class="h-wallet"><div class="row">${coin}<b class="num" id="hG"></b></div><div class="row">${gem}<b class="num" id="hGe"></b></div><div class="exp">분당 <span class="num" id="hExp"></span></div></div>
-        <div class="h-stage pe"><button class="st-go" id="hGo" data-hud="boss"></button><button class="st-auto" id="hAuto" data-hud="auto"></button></div>
+        <div class="h-stage pe">${tower ? `<button class="st-go fight" id="hGo" disabled><b>용사의 탑 ${tower}층</b><small class="num" id="hGoT"></small></button><button class="st-auto" data-hud="giveup"><b>포기</b><small>탑으로</small></button>`
+          : '<button class="st-go" id="hGo" data-hud="boss"></button><button class="st-auto" id="hAuto" data-hud="auto"></button><button class="st-map" data-hud="map"><i></i><b>지도</b></button>'}</div>
         <div class="h-boss hidden" id="hBoss"><div class="nm"><i class="crown"></i><span id="hBn"></span></div><div class="bar"><i id="hBb"></i><b class="num" id="hBh"></b></div><div class="timer"><i id="hBt"></i></div></div>
         <div class="h-nox off" id="hNox">${noxEye('', 'hNoxL')}</div>
-        <div class="h-alive" id="hA"><div class="lb">생존 적 · 1,000 넘으면 후퇴</div><div class="n"><span id="hAn">0</span><small> / 1,000</small></div><div class="meter"><i id="hAm"></i></div></div>
+        <div class="h-alive" id="hA"><div class="lb">생존 적 · 1,000명이면 출현 멈춤</div><div class="n"><span id="hAn">0</span><small> / 1,000</small></div><div class="meter"><i id="hAm"></i></div>
+          <div class="h-ov"><span>마왕 체력</span><div class="ovb"><i id="hOv"></i></div><b class="num" id="hOvT"></b></div></div>
         <div class="h-kills"><div>일반<b class="num" id="hK0">0</b></div><div style="color:var(--caution)">▲ 엘리트<b class="num" id="hK1">0</b></div><div style="color:#FFD7DB">♛ 보스<b class="num" id="hK2">0</b></div></div>
         <div class="real-speed" id="hReal"></div>
         <div class="h-ctrl pe"><button class="sp" data-hud="pause" aria-label="일시정지">❚❚</button>${SPEEDS.map((s) => `<button class="sp" data-hud="speed" data-arg="${s}">×${s}</button>`).join('')}<button class="sp wide" data-hud="menu">≡ 로비</button></div>
@@ -571,7 +719,7 @@
       el.onclick = (e) => { const b = e.target.closest('[data-hud]'); if (!b || b.disabled) return; app.hudAction(b.dataset.hud, b.dataset.arg); };
       el.classList.remove('hidden');
       this.setSpeed(app.speed, app.paused, st.speedMax);
-      this.setBoss(app.battle);
+      if (!tower) this.setBoss(app.battle);
     },
     hide() { $('#hud').classList.add('hidden'); this.el = null; },
     setSpeed(speed, paused, max) {
@@ -587,11 +735,14 @@
     },
     // 보스 도전 버튼 · 자동 도전 버튼
     setBoss(b) {
-      if (!this.el || !b) return;
-      const go = $('#hGo', this.el), au = $('#hAuto', this.el), boss = b.mode === 'boss';
+      if (!this.el || !b || this.tower) return;
+      const go = $('#hGo', this.el), au = $('#hAuto', this.el), boss = b.mode === 'boss', need = b.need(), ready = b.wk >= need;
       go.disabled = boss || !b.canChallenge();
-      go.classList.toggle('fight', boss);
-      go.innerHTML = boss ? `<b>보스전</b><small class="num" id="hGoT"></small>` : b.wave >= D.BAL.maxWave ? '<b>최종 웨이브</b>' : `<b>♛ 보스 도전</b><small>1분 안에 쓰러뜨리면 W<span class="num">${n0(b.wave + 1)}</span></small>`;
+      go.classList.toggle('fight', boss); go.classList.toggle('wait', !boss && !ready);
+      go.innerHTML = boss ? `<b>보스전</b><small class="num" id="hGoT"></small>` : b.wave >= D.BAL.maxWave ? '<b>최종 웨이브</b>'
+        : ready ? `<b>♛ 보스 도전</b><small>1분 안에 쓰러뜨리면 W<span class="num">${n0(b.wave + 1)}</span></small>`
+        : `<i class="fill" id="hGoF"></i><b>보스 도전까지</b><small class="num" id="hGoK"></small>`;
+      this.last.hGoK = null; this.last.rdy = ready;
       au.classList.toggle('on', !!b.auto);
       au.innerHTML = `<b>자동 도전</b><small>${b.auto ? 'ON' : 'OFF'}</small>`;
       this.last.mode = b.mode; this.last.auto = b.auto; this.last.wv = b.wave;
@@ -605,16 +756,22 @@
     set(id, v) { if (this.last[id] !== v) { this.last[id] = v; const e = $('#' + id, this.el); if (e) e.textContent = v; } },
     update(b, realDt, realSpeed, p, rate) {
       if (!this.el) return;
-      if (this.last.mode !== b.mode || this.last.auto !== b.auto || this.last.wv !== b.wave) this.setBoss(b);
-      this.set('hW', n0(b.wave)); this.set('hBest', n0(p.bestWave));
-      const boss = b.mode === 'boss' && b.boss && !b.boss.dead ? b.boss : null;
+      const need = b.tower ? 0 : b.need();
+      if (!b.tower && (this.last.mode !== b.mode || this.last.auto !== b.auto || this.last.wv !== b.wave || this.last.rdy !== b.wk >= need)) this.setBoss(b);
+      this.set('hW', n0(b.tower || b.wave)); this.set('hBest', b.tower ? `${n0(app.p.tower)}층` : n0(p.bestWave));
+      const boss = b.mode === 'boss' && b.boss && !b.boss.dead ? b.boss : null, T0 = b.tower ? D.TOWER.time : D.STAGE.bossTime + (b.st.bossTime || 0);
       if (b.mode === 'boss') {
-        this.set('hT', `보스전 · 남은 시간 ${Math.ceil(b.bossT)}초`); this.set('hGoT', `${Math.ceil(b.bossT)}초`);
-        $('#hWb', this.el).style.width = (100 * b.bossT / D.STAGE.bossTime).toFixed(1) + '%';
+        this.set('hT', `${b.tower ? '탑 수문장' : '보스전'} · 남은 시간 ${Math.max(0, Math.ceil(b.bossT))}초`); this.set('hGoT', `${Math.max(0, Math.ceil(b.bossT))}초`);
+        $('#hWb', this.el).style.width = (100 * Math.max(0, b.bossT) / T0).toFixed(1) + '%';
       } else {
-        this.set('hT', b.auto ? `파밍 중 · ${Math.max(0, Math.ceil(b.autoT))}초 뒤 자동 도전` : `파밍 중 · ${n0(b.loops + 1)}회째`);
-        $('#hWb', this.el).style.width = Math.min(100, (b.waveT / b.waveLen) * 100) + '%';
+        const k = Math.min(b.wk, need);
+        this.set('hT', k >= need ? (b.auto ? '보스 도전 준비 · 곧 자동 도전' : '보스 도전 가능!') : `사냥 중 · 처치 ${k} / ${need}${b.auto ? ' · 자동 도전' : ''}`);
+        this.set('hGoK', `처치 ${k} / ${need}`); const fl = $('#hGoF', this.el); if (fl) fl.style.width = (100 * k / need).toFixed(1) + '%';
+        $('#hWb', this.el).style.width = (100 * k / need).toFixed(1) + '%';
       }
+      const ov = b.ov, r = ov.maxHp ? Math.max(0, ov.hp / ov.maxHp) : 1;
+      $('#hOv', this.el).style.width = (r * 100).toFixed(1) + '%'; this.set('hOvT', Math.ceil(r * 100) + '%');
+      const oc = r < 0.3 ? 'low' : ''; if (this.last.oc !== oc) { this.last.oc = oc; $('#hOv', this.el).className = oc; }
       this.set('hG', big(p.gold)); this.set('hGe', big(p.gems)); this.set('hExp', `+${big(rate.gold)}G · +${big(rate.gems)}💎`);
       this.set('hAn', n0(b.alive)); $('#hAm', this.el).style.width = Math.min(100, b.alive / 10) + '%';
       const cls = b.alive >= 900 ? 'danger' : b.alive >= 700 ? 'caution' : '';
@@ -623,7 +780,7 @@
       $('#hBoss', this.el).classList.toggle('hidden', !boss);
       if (boss) {
         this.set('hBn', boss.name); $('#hBb', this.el).style.width = (100 * Math.max(0, boss.hp) / boss.maxHp).toFixed(1) + '%'; this.set('hBh', big(Math.max(0, boss.hp)));
-        const t = $('#hBt', this.el); t.style.width = (100 * b.bossT / D.STAGE.bossTime).toFixed(1) + '%'; t.classList.toggle('low', b.bossT < 10);
+        const t = $('#hBt', this.el); t.style.width = (100 * Math.max(0, b.bossT) / T0).toFixed(1) + '%'; t.classList.toggle('low', b.bossT < 10);
       }
       this.set('hReal', typeof realSpeed === 'string' ? realSpeed : realSpeed ? `실제 ×${realSpeed.toFixed(1)} (기기 성능 제한)` : '');
       if (this.noxT > 0) { this.noxT -= realDt; if (this.noxT <= 0) $('#hNox', this.el).classList.add('off'); }
@@ -642,7 +799,7 @@
     modal(`<div class="dlg panel nox-top"><h2>일시정지</h2>
       <div class="hint">웨이브 <b class="num" style="color:var(--text)">${n0(b.wave)}</b> · 생존 적 <b class="num" style="color:var(--text)">${n0(b.alive)}</b> · 최고 <b class="num" style="color:var(--text)">${n0(app.p.bestWave)}</b></div>
       <div class="acts"><button class="btn btn-primary" data-act="resume">계속하기</button><button class="btn btn-ghost" data-act="lobby">로비로 (전투는 계속됩니다)</button><button class="btn btn-ghost" data-act="settings">설정</button></div>
-      <div class="hint kbd-only"><kbd>Space</kbd> 일시정지 · <kbd>1</kbd>–<kbd>4</kbd> 배속 · <kbd>B</kbd> 보스 도전 · <kbd>A</kbd> 자동 도전 · <kbd>Esc</kbd> 메뉴</div></div>`,
+      <div class="hint kbd-only"><kbd>Space</kbd> 일시정지 · <kbd>1</kbd>–<kbd>4</kbd> 배속 · <kbd>B</kbd> 보스 도전 · <kbd>A</kbd> 자동 도전 · <kbd>M</kbd> 지도 · <kbd>Esc</kbd> 메뉴</div></div>`,
     { resume: () => { closeModal(); onResume(); }, close: () => { closeModal(); onResume(); }, settings: () => settingsModal(() => pauseMenu(onResume)), lobby: () => { closeModal(); onResume(); app.go('lobby'); } });
   }
   // 자리를 비운 동안 광산이 캔 것
@@ -665,6 +822,7 @@
     const tg = (k, label, desc) => `<div class="toggle ${s[k] !== false ? 'on' : ''}" data-act="tg" data-arg="${k}"><div><div>${label}</div><div class="hint">${desc}</div></div><i class="sw"></i></div>`;
     modal(`<div class="dlg panel nox-top"><h2>설정</h2>
       ${tg('autoEquip', '자동 장착', '장비를 얻으면 전투력이 오르는 장비로 자동으로 바꿔 낍니다.')}
+      ${tg('autoFam', '사역마 자동 장착', '사역마를 얻으면 전투력이 가장 오르는 조합으로 바꿔 데려갑니다.')}
       ${tg('bgRun', '백그라운드 진행', '창을 내리거나 다른 탭을 봐도 전투가 계속됩니다. 휴대폰은 돌아오면 밀린 만큼 계산합니다.')}
       ${tg('fast', '빠른 진행', '필드에 적이 없으면 다음 적을 바로 부릅니다.')}
       ${tg('dmgNumbers', '피해 숫자 표시', '적에게 준 피해를 숫자로 띄웁니다.')}
@@ -672,7 +830,8 @@
       <div class="acts"><button class="btn btn-primary" data-act="close">닫기</button><button class="btn btn-ghost" data-act="data">저장 데이터 내보내기 · 불러오기</button><button class="btn btn-danger" data-act="reset">저장 데이터 초기화</button></div></div>`,
     {
       data: () => dataModal(() => settingsModal(back)),
-      tg: (k) => { s[k] = s[k] === false; app.save(); app.applySettings(); if (k === 'autoEquip' && s[k]) { const ch = M.autoEquip(app.p); if (ch.length) { commit(); toast(`자동 장착: ${ch.map((x) => D.SLOT[x].name).join(', ')}`); } } settingsModal(back); },
+      tg: (k) => { s[k] = s[k] === false; app.save(); app.applySettings(); if (k === 'autoEquip' && s[k]) { const ch = M.autoEquip(app.p); if (ch.length) { commit(); toast(`자동 장착: ${ch.map((x) => D.SLOT[x].name).join(', ')}`); } }
+      if (k === 'autoFam' && s[k] && M.autoFam(app.p)) { commit(); toast('사역마를 자동으로 바꿨습니다.'); } settingsModal(back); },
       close: () => { closeModal(); if (back) back(); },
       reset: () => modal(`<div class="dlg panel"><h2>초기화할까요?</h2><p class="muted" style="font-size:30px">골드, 보석, 연구, 장비, 사역마, 기록이 모두 사라집니다. 직전 데이터는 백업 한 칸에 남습니다.</p><div class="acts"><button class="btn btn-ghost" data-act="no">취소</button><button class="btn btn-danger" data-act="yes">모두 지우기</button></div></div>`,
         { no: () => settingsModal(back), yes: () => { app.resetSave(); closeModal(); } }),
@@ -735,8 +894,8 @@
   function go(name, arg) {
     hud.hide(); closeModal(); onTick = null;
     lastCP = M.combatPower(app.p);
-    ({ lobby, research, formation, equip, gacha, familiar, mount: mountScr, mine, ach }[name] || lobby)(arg);
+    ({ lobby, research, formation, equip, gacha, familiar, mount: mountScr, mine, ach, map: mapScr, tower, shop, dex }[name] || lobby)(arg);
   }
 
-  T.UI = { init(a) { app = a; screenEl = $('#screen'); }, go, clear, hud, pauseMenu, awayReport, tick, settingsModal, dataModal, closeModal, modalOpen, toast, SPEEDS };
+  T.UI = { init(a) { app = a; screenEl = $('#screen'); }, go, clear, hud, pauseMenu, awayReport, towerResult, tick, settingsModal, dataModal, closeModal, modalOpen, toast, SPEEDS };
 })(window.TLO = window.TLO || {});

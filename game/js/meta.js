@@ -12,7 +12,7 @@
       mounts: {}, mountEquip: null,
       gacha: { equip: { lv: 1, count: 0, total: 0 }, fam: { lv: 1, count: 0, total: 0 } },
       speed: 1, record: { normal: 0, elite: 0, boss: 0, race: {}, goldEarned: 0, gemsEarned: 0, synth: 0 },
-      wave: 1, autoBoss: false, mine: { gold: 0, gem: 0, at: 0, gemFrac: 0 }, ach: {}, settings: { reduceMotion: false, dmgNumbers: true, fast: true, bgRun: true, autoEquip: true },
+      wave: 1, autoBoss: false, mine: { gold: 0, gem: 0, at: 0, gemFrac: 0 }, ach: {}, tower: 0, shop: { day: '', buy: 0 }, dex: {}, settings: { reduceMotion: false, dmgNumbers: true, fast: true, bgRun: true, autoEquip: true, autoFam: true },
       seen: {},
     };
   }
@@ -22,6 +22,8 @@
     p.settings = { ...base.settings, ...p.settings };
     p.record = { ...base.record, ...p.record };
     p.mine = { ...base.mine, ...p.mine };
+    p.shop = { ...base.shop, ...p.shop };
+    if (!p.dex) p.dex = {};
     if (!(p.wave >= 1)) p.wave = Math.max(1, p.bestWave || 1);       // 2.4 이전 저장: 최고 기록에서 파밍 시작
     p.v = SAVE_VERSION;
     return p;
@@ -127,10 +129,17 @@
   function computeStats(p) {
     const a = {};
     const add = (k, v) => { a[k] = (a[k] || 0) + v; };
+    let mulAtk = 1, mulHp = 1;
     for (const n of D.RESEARCH) {
       const lv = lvOf(p, n.id); if (!lv) continue;
-      for (const [k, v] of Object.entries(n.eff)) if (typeof v === 'number' && !['era', 'speed', 'mountSlot'].includes(k)) add(k, v * lv);
+      for (const [k, v] of Object.entries(n.eff)) {
+        if (k === 'mulAtk') mulAtk *= Math.pow(1 + v, lv);
+        else if (k === 'mulHp') mulHp *= Math.pow(1 + v, lv);
+        else if (typeof v === 'number' && !['era', 'speed', 'mountSlot'].includes(k)) add(k, v * lv);
+      }
     }
+    // 도감 보유 효과: 가지고만 있어도 붙는다
+    const dx = dexBonus(p); for (const k in dx) add(k, dx[k]);
     const equipPct = a.equipPct || 0;
     for (const key of Object.values(p.equip)) { const it = p.items[key]; if (!it) continue; for (const [k, v] of Object.entries(itemStats(it, equipPct))) add(k === 'atk' ? 'atkFlat' : k === 'hp' ? 'hpFlat' : k, v); }
     const famPct = a.famPct || 0;
@@ -149,19 +158,21 @@
       mount = { id: m.id, lv }; for (const [k, v] of Object.entries(m.eff(lv))) add(k, v);
     }
     const O = D.BAL.overlord, eraMul = D.BAL.eraAtk[p.era - 1];
-    const atk = (O.atk + (a.atkFlat || 0)) * eraMul * (1 + (a.atkPct || 0)) * (1 + (a.finalAtk || 0));
-    const hp = (O.hp + (a.hpFlat || 0)) * eraMul * (1 + (a.hpPct || 0));
+    const atk = (O.atk + (a.atkFlat || 0)) * eraMul * (1 + (a.atkPct || 0)) * (1 + (a.finalAtk || 0)) * mulAtk;
+    const hp = (O.hp + (a.hpFlat || 0)) * eraMul * (1 + (a.hpPct || 0)) * mulHp;
     return {
       atk, hp, aspd: Math.min(8, O.aspd * (1 + (a.aspdPct || 0))),
       crit: Math.min(0.9, O.crit + (a.crit || 0)), critDmg: O.critDmg + (a.critDmg || 0),
       bossDmg: a.bossDmg || 0, eliteCrit: a.eliteCrit || 0, doubleShot: Math.min(0.6, a.doubleShot || 0), multishot: a.multishot || 0,
       splash: a.splash || 0, frenzy: a.frenzy || 0, burn: a.burn || 0, slowChance: Math.min(0.6, a.slowChance || 0),
       chainChance: Math.min(0.6, a.chainChance || 0), dotPct: a.dotPct || 0, elemBurst: a.elemBurst || 0,
-      regen: O.regen, dr: Math.min(0.75, a.dr || 0), dodge: Math.min(0.5, a.dodge || 0), lifesteal: a.lifesteal || 0, shield: a.shield || 0, undying: a.undying || 0,
+      regen: O.regen + (a.regenPct || 0), dr: Math.min(0.75, a.dr || 0), dodge: Math.min(0.5, a.dodge || 0), lifesteal: a.lifesteal || 0, shield: a.shield || 0, undying: a.undying || 0,
       goldPct: a.goldPct || 0, gemPct: a.gemPct || 0, eliteReward: a.eliteReward || 0, bossReward: a.bossReward || 0, settleBonus: a.settleBonus || 0,
       minionRatio: a.minionRatio || 0, minionAspd: a.minionAspd || 0, minionSlots: 3 + (a.minionSlots || 0), respawnHalf: !!a.respawnHalf,
       famSlots: 1 + (a.famSlots || 0), famActive, famPassive, noxDmg: a.noxDmg || 0, bomb: a.bomb || 0,
-      equipPctRaw: equipPct, famPctRaw: famPct, era: p.era, mount, speedMax: speedMax(p), minions: unlockedMinions(p),
+      equipPctRaw: equipPct, famPctRaw: famPct, mulAtk, mulHp,
+      mineBonus: a.mineBonus || 0, offlineH: a.offlineH || 0, shopDisc: Math.min(0.5, a.shopDisc || 0), towerReward: a.towerReward || 0,
+      bossTime: a.bossTime || 0, killsReq: a.killsReq || 0, towerDmg: a.towerDmg || 0, era: p.era, mount, speedMax: speedMax(p), minions: unlockedMinions(p),
     };
   }
 
@@ -277,7 +288,7 @@
     const econ = 1 + st.goldPct * 0.05 + st.gemPct * 0.05 + st.settleBonus * 0.05;
     let rLv = 0; for (const id in p.research) if (id !== 'core') rLv += p.research[id];
     const mount = st.mount ? 1 + st.mount.lv * 0.01 : 1;
-    return Math.round((offense * 10 + minions * 6 + fam * 6 + defense * 0.5) * econ * (1 + rLv * 0.01) * mount);
+    return Math.round((offense * 10 + minions * 6 + fam * 6 + defense * 0.5) * econ * (1 + Math.min(rLv, 600) * 0.01) * mount);
   }
   const power = (p) => combatPower(p);
   function toggleFamiliar(p, key) {
@@ -301,6 +312,39 @@
   }
   // 장비를 얻은 뒤: 설정이 켜져 있으면 전투력이 오르는 장비로 바꿔 낀다
   function afterGain(p) { return p.settings.autoEquip !== false ? autoEquip(p) : []; }
+  // 사역마 자동 장착: 슬롯마다 전투력이 가장 많이 오르는 사역마 (같은 종류는 하나만)
+  function autoFam(p) {
+    const before = p.famEquip.slice(), slots = computeStats(p).famSlots, keys = Object.keys(p.familiars);
+    // 종류마다 가장 강한 개체만 후보로
+    const best = {}; for (const k of keys) { const f = p.familiars[k], b = best[f.id]; if (!b || D.famPower(f) > D.famPower(p.familiars[b])) best[f.id] = k; }
+    const cand = Object.values(best); p.famEquip = [];
+    for (let s = 0; s < slots; s++) {
+      let pick = null, top = -1;
+      for (const k of cand) { if (p.famEquip.includes(k)) continue; p.famEquip.push(k); const v = combatPower(p); p.famEquip.pop(); if (v > top) { top = v; pick = k; } }
+      if (pick) p.famEquip.push(pick);
+    }
+    return p.famEquip.join() !== before.join();
+  }
+  function afterFam(p) { return p.settings.autoFam !== false ? autoFam(p) : false; }
+
+  // ───────── 도감 (2.7) ─────────
+  // 장비: 부위 × 시대 × 등급, 사역마: 종류 × 등급. 가진 적이 있으면 등록(지금 가진 것 기준).
+  function dexOwned(p) {
+    const out = [];
+    for (const it of Object.values(p.items)) out.push('e:' + it.slot + ':' + it.era + ':' + it.g);
+    for (const f of Object.values(p.familiars)) out.push('f:' + f.id + ':' + f.g);
+    return out;
+  }
+  const dexGems = (key) => { const q = key.split(':'); return q[0] === 'e' ? D.DEX.equipGems[+q[3]] : D.DEX.famGems[+q[2]]; };
+  function dexPos(key) {
+    const q = key.split(':');
+    if (q[0] === 'e') { const v = D.DEX.equipPos[+q[3]] * D.DEX.eraPos(+q[2]); return { atkPct: v, hpPct: v }; }
+    const [k, v] = D.DEX.famPos[q[1]] || ['atkPct', 0.01]; return { [k]: v * D.FAM_GRADE[+q[2]] };
+  }
+  function dexBonus(p) { const o = {}; for (const key of dexOwned(p)) { const e = dexPos(key); for (const k in e) o[k] = (o[k] || 0) + e[k]; } return o; }
+  const dexReady = (p) => dexOwned(p).filter((k) => !p.dex[k]);
+  function claimDex(p, key) { if (p.dex[key] || !dexOwned(p).includes(key)) return 0; p.dex[key] = 1; const g = dexGems(key); earn(p, 0, g); return g; }
+  function claimAllDex(p) { let g = 0; for (const k of dexReady(p)) g += claimDex(p, k); return g; }
   function setFormation(p, list) {
     const st = computeStats(p);
     p.formation = list.filter((id, i) => st.minions.includes(id) && list.indexOf(id) === i).slice(0, st.minionSlots);
@@ -313,16 +357,42 @@
   }
   // 보스를 넘은 웨이브 w → 다음 웨이브에서 파밍
   function reachWave(p, w) { p.wave = Math.max(1, w); p.bestWave = Math.max(p.bestWave, w); }
+  const maxWaveOpen = (p) => Math.max(1, p.bestWave);                 // 지도로 갈 수 있는 가장 높은 웨이브
+
+  // ───────── 용사의 탑 (2.6) ─────────
+  // 처음 깬 층만 보상. 다음 층은 바로 위 한 층씩 열린다.
+  function towerClear(p, f) {
+    if (f !== p.tower + 1 || f > D.TOWER.floors) return null;
+    const m = 1 + computeStats(p).towerReward;
+    p.tower = f; const g = Math.round(D.TOWER.gold(f) * m), gm = Math.round(D.TOWER.gems(f) * m); earn(p, g, gm);
+    return { gold: g, gems: gm };
+  }
+
+  // ───────── 상점 (2.6): 골드 ↔ 보석 ─────────
+  const today = (now = Date.now()) => { const d = new Date(now); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+  function shopState(p, now) { if (p.shop.day !== today(now)) { p.shop.day = today(now); p.shop.buy = 0; } return p.shop; }
+  const buyPrice = (p, now) => Math.round(D.SHOP.buyBase(p.bestWave) * Math.pow(D.SHOP.buyGrow, shopState(p, now).buy) * (1 - computeStats(p).shopDisc));
+  function buyGems(p, now) {
+    const sh = shopState(p, now); if (sh.buy >= D.SHOP.buyMax) return 0;
+    const c = buyPrice(p, now); if (p.gold < c) return 0;
+    p.gold -= c; p.gems += D.SHOP.pack; sh.buy++; return D.SHOP.pack;
+  }
+  function sellGems(p, times = 1) {
+    const n = Math.min(times, Math.floor(p.gems / D.SHOP.pack)); if (n <= 0) return 0;
+    const g = D.SHOP.sell(p.bestWave) * n; p.gems -= D.SHOP.pack * n; p.gold += g; return g;
+  }
 
   // ───────── 광산 ─────────
   const mineOpen = (p) => p.bestWave >= D.MINE.unlockWave;
-  function mineRate(p) { return { gold: D.MINE.gold.rate(p.mine.gold, p.bestWave), gems: D.MINE.gem.rate(p.mine.gem) }; }
+  function mineRate(p, st = computeStats(p)) { const b = 1 + st.mineBonus; return { gold: D.MINE.gold.rate(p.mine.gold, p.bestWave) * b, gems: D.MINE.gem.rate(p.mine.gem) * b }; }
+  const mineCap = (p, st = computeStats(p)) => D.MINE.offlineCap + st.offlineH * 3600;
   // 마지막으로 캔 뒤 흐른 시간만큼 캔다 (최대 12시간). 캔 양을 돌려준다.
   function mineTick(p, now = Date.now()) {
     if (!mineOpen(p)) { p.mine.at = now; return { gold: 0, gems: 0, sec: 0 }; }
     if (!p.mine.at) p.mine.at = now;
-    const sec = Math.min(D.MINE.offlineCap, Math.max(0, (now - p.mine.at) / 1000)); p.mine.at = now;
-    const st = computeStats(p), r = mineRate(p), mul = 1 + st.settleBonus;
+    const st = computeStats(p);
+    const sec = Math.min(mineCap(p, st), Math.max(0, (now - p.mine.at) / 1000)); p.mine.at = now;
+    const r = mineRate(p, st), mul = 1 + st.settleBonus;
     const gold = r.gold * sec * mul; let gem = r.gems * sec * mul + (p.mine.gemFrac || 0);
     const gems = Math.floor(gem); p.mine.gemFrac = gem - gems;
     earn(p, gold, gems);
@@ -351,6 +421,8 @@
       case 'synth': return r.synth || 0;
       case 'famDex': return new Set(Object.values(p.familiars).map((f) => f.id)).size;
       case 'mine': return p.mine.gold + p.mine.gem;
+      case 'tower': return p.tower;
+      case 'dex': return dexOwned(p).length;
       case 'gold': return r.goldEarned;
       case 'cp': return combatPower(p);
     }
@@ -391,5 +463,5 @@
   }
 
   T.META = { setKey, newProfile, load, save, reset, exportCode, importCode, backupInfo, replaceProfile, restoreBackup, lvOf, nodeState, unlock, unlockedMinions, speedMax, itemStats, itemName, computeStats,
-    earn, reachWave, mineOpen, mineRate, mineTick, upgradeMine, achValue, achList, achReady, claimAch, claimAllAch, rollGrade, pull, equipItem, unequipSlot, enhance, autoEquip, afterGain, bestItemFor, spareOf, synth, synthAll, dismantle, combatPower, toggleFamiliar, buyMount, upgradeMount, setFormation, calcReward, applyReward };
+    autoFam, afterFam, dexOwned, dexGems, dexPos, dexBonus, dexReady, claimDex, claimAllDex, mineCap, earn, reachWave, maxWaveOpen, towerClear, shopState, buyPrice, buyGems, sellGems, mineOpen, mineRate, mineTick, upgradeMine, achValue, achList, achReady, claimAch, claimAllAch, rollGrade, pull, equipItem, unequipSlot, enhance, autoEquip, afterGain, bestItemFor, spareOf, synth, synthAll, dismantle, combatPower, toggleFamiliar, buyMount, upgradeMount, setFormation, calcReward, applyReward };
 })(typeof window !== 'undefined' ? (window.TLO = window.TLO || {}) : (global.TLO = global.TLO || {}));
