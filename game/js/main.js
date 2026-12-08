@@ -66,7 +66,6 @@
       if (a === 'pause') this.togglePause();
       else if (a === 'speed') this.setSpeed(+arg);
       else if (a === 'menu') this.openMenu();
-      else if (a === 'next') { this.battle.callNextWave(); this.handleEvents(this.battle.takeEvents()); }
     },
     handleEvents(evs) {
       if (!evs.length) return;
@@ -193,7 +192,6 @@
     if (e.code === 'Space') { e.preventDefault(); app.togglePause(); }
     else if (e.key >= '1' && e.key <= '4') app.setSpeed(UI.SPEEDS[+e.key - 1]);
     else if (e.key === 'Escape') app.openMenu();
-    else if (e.key === 'n' || e.key === 'N') app.hudAction('next');
   });
 
   // ───────── 시작 ─────────

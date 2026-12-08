@@ -529,7 +529,7 @@
         <div class="h-alive" id="hA"><div class="lb">생존 적 · 1,000 넘으면 함락</div><div class="n"><span id="hAn">0</span><small> / 1,000</small></div><div class="meter"><i id="hAm"></i></div></div>
         <div class="h-kills"><div>일반<b class="num" id="hK0">0</b></div><div style="color:var(--caution)">▲ 엘리트<b class="num" id="hK1">0</b></div><div style="color:#FFD7DB">♛ 보스<b class="num" id="hK2">0</b></div></div>
         <div class="real-speed" id="hReal"></div>
-        <div class="h-ctrl pe"><button class="sp" data-hud="pause" aria-label="일시정지">❚❚</button>${SPEEDS.map((s) => `<button class="sp" data-hud="speed" data-arg="${s}">×${s}</button>`).join('')}<button class="sp wide" data-hud="next">다음<br>웨이브</button><button class="sp wide" data-hud="menu">≡ 메뉴</button></div>
+        <div class="h-ctrl pe"><button class="sp" data-hud="pause" aria-label="일시정지">❚❚</button>${SPEEDS.map((s) => `<button class="sp" data-hud="speed" data-arg="${s}">×${s}</button>`).join('')}<button class="sp wide" data-hud="menu">≡ 메뉴</button></div>
         <div class="pause-veil hidden pe" id="hPause" data-hud="pause">일시정지</div>`;
       el.onclick = (e) => { const b = e.target.closest('[data-hud]'); if (!b || b.disabled) return; app.hudAction(b.dataset.hud, b.dataset.arg); };
       el.classList.remove('hidden');
@@ -583,7 +583,7 @@
     modal(`<div class="dlg panel nox-top"><h2>일시정지</h2>
       <div class="hint">웨이브 <b class="num" style="color:var(--text)">${n0(b.wave)}</b> · 생존 적 <b class="num" style="color:var(--text)">${n0(b.alive)}</b> · 처치 <b class="num" style="color:var(--text)">${n0(b.kills.normal + b.kills.elite + b.kills.boss)}</b></div>
       <div class="acts"><button class="btn btn-primary" data-act="resume">계속하기</button><button class="btn btn-ghost" data-act="settings">설정</button><button class="btn btn-danger" data-act="retreat">후퇴 (지금까지 보상으로 정산)</button></div>
-      <div class="hint kbd-only"><kbd>Space</kbd> 일시정지 · <kbd>1</kbd>–<kbd>4</kbd> 배속 · <kbd>N</kbd> 다음 웨이브 · <kbd>Esc</kbd> 메뉴</div></div>`,
+      <div class="hint kbd-only"><kbd>Space</kbd> 일시정지 · <kbd>1</kbd>–<kbd>4</kbd> 배속 · <kbd>Esc</kbd> 메뉴</div></div>`,
     { resume: () => { closeModal(); onResume(); }, close: () => { closeModal(); onResume(); }, settings: () => settingsModal(() => pauseMenu(onResume, onRetreat)), retreat: () => { closeModal(); onRetreat(); } });
   }
   function settingsModal(back) {
