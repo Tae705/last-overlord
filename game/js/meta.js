@@ -11,7 +11,8 @@
       research: { core: 1 }, formation: [], equip: {}, items: {}, familiars: {}, famEquip: [],
       mounts: {}, mountEquip: null,
       gacha: { equip: { lv: 1, count: 0, total: 0 }, fam: { lv: 1, count: 0, total: 0 } },
-      speed: 1, record: { normal: 0, elite: 0, boss: 0, race: {} }, settings: { reduceMotion: false, dmgNumbers: true, fast: true, bgRun: true, autoEquip: true },
+      speed: 1, record: { normal: 0, elite: 0, boss: 0, race: {}, goldEarned: 0, gemsEarned: 0, synth: 0 },
+      wave: 1, autoBoss: false, mine: { gold: 0, gem: 0, at: 0, gemFrac: 0 }, ach: {}, settings: { reduceMotion: false, dmgNumbers: true, fast: true, bgRun: true, autoEquip: true },
       seen: {},
     };
   }
@@ -19,6 +20,9 @@
     const base = newProfile();
     for (const k of Object.keys(base)) if (p[k] === undefined) p[k] = base[k];
     p.settings = { ...base.settings, ...p.settings };
+    p.record = { ...base.record, ...p.record };
+    p.mine = { ...base.mine, ...p.mine };
+    if (!(p.wave >= 1)) p.wave = Math.max(1, p.bestWave || 1);       // 2.4 이전 저장: 최고 기록에서 파밍 시작
     p.v = SAVE_VERSION;
     return p;
   }
@@ -190,7 +194,7 @@
         else { p.familiars[key] = { id, g, lv: 1, exp: 0 }; results.push({ kind: 'fam', key, id, g, dup: false }); }
       }
       b.count++; b.total++;
-      if (b.count >= D.GACHA.perLevel) { if (b.lv < D.GACHA.maxLevel) b.lv++; b.count -= D.GACHA.perLevel; }
+      while (b.lv < D.GACHA.maxLevel && b.count >= D.GACHA.need(b.lv)) { b.count -= D.GACHA.need(b.lv); b.lv++; }
     }
     return results;
   }
@@ -244,6 +248,7 @@
     for (const it of src) { const k = Math.min(left, it.n); it.n -= k; left -= k; era = Math.max(era, it.era); if (!left) break; }
     const slots = D.SLOTS.filter((s) => (!s.era || p.era >= s.era) && era >= (s.era || 1));
     const slot = slots[Math.floor(rnd() * slots.length)].id, ng = g + 1, key = `${slot}:${era}:${ng}`;
+    p.record.synth = (p.record.synth || 0) + 1;
     let dup = false;
     if (p.items[key]) { p.items[key].n = (p.items[key].n || 0) + 1; dup = true; } else p.items[key] = { slot, era, g: ng, lv: 0 };
     return { kind: 'equip', key, slot, era, g: ng, dup, synth: true };
@@ -301,7 +306,73 @@
     p.formation = list.filter((id, i) => st.minions.includes(id) && list.indexOf(id) === i).slice(0, st.minionSlots);
   }
 
-  // ───────── 정산 (5.3) ─────────
+  // ───────── 실시간 재화 · 웨이브 진행 ─────────
+  function earn(p, gold, gems) {
+    p.gold += gold; p.gems += gems;
+    p.record.goldEarned += gold; p.record.gemsEarned += gems;
+  }
+  // 보스를 넘은 웨이브 w → 다음 웨이브에서 파밍
+  function reachWave(p, w) { p.wave = Math.max(1, w); p.bestWave = Math.max(p.bestWave, w); }
+
+  // ───────── 광산 ─────────
+  const mineOpen = (p) => p.bestWave >= D.MINE.unlockWave;
+  function mineRate(p) { return { gold: D.MINE.gold.rate(p.mine.gold, p.bestWave), gems: D.MINE.gem.rate(p.mine.gem) }; }
+  // 마지막으로 캔 뒤 흐른 시간만큼 캔다 (최대 12시간). 캔 양을 돌려준다.
+  function mineTick(p, now = Date.now()) {
+    if (!mineOpen(p)) { p.mine.at = now; return { gold: 0, gems: 0, sec: 0 }; }
+    if (!p.mine.at) p.mine.at = now;
+    const sec = Math.min(D.MINE.offlineCap, Math.max(0, (now - p.mine.at) / 1000)); p.mine.at = now;
+    const st = computeStats(p), r = mineRate(p), mul = 1 + st.settleBonus;
+    const gold = r.gold * sec * mul; let gem = r.gems * sec * mul + (p.mine.gemFrac || 0);
+    const gems = Math.floor(gem); p.mine.gemFrac = gem - gems;
+    earn(p, gold, gems);
+    return { gold, gems, sec };
+  }
+  function upgradeMine(p, kind, now = Date.now()) {
+    const def = D.MINE[kind], lv = p.mine[kind];
+    if (!mineOpen(p) || lv >= D.MINE.max) return false;
+    const c = def.cost(lv); if (p.gold < c) return false;
+    mineTick(p, now); p.gold -= c; p.mine[kind] = lv + 1; return true;
+  }
+
+  // ───────── 업적 ─────────
+  function achValue(p, id) {
+    const r = p.record;
+    switch (id) {
+      case 'wave': return p.bestWave;
+      case 'kills': return r.normal + r.elite + r.boss;
+      case 'elite': return r.elite;
+      case 'boss': return r.boss;
+      case 'research': { let s = 0; for (const k in p.research) if (k !== 'core') s += p.research[k]; return s; }
+      case 'era': return p.era;
+      case 'minions': return unlockedMinions(p).length;
+      case 'pulls': return p.gacha.equip.total + p.gacha.fam.total;
+      case 'grade': return Object.values(p.items).reduce((g, it) => Math.max(g, it.g), 0);
+      case 'synth': return r.synth || 0;
+      case 'famDex': return new Set(Object.values(p.familiars).map((f) => f.id)).size;
+      case 'mine': return p.mine.gold + p.mine.gem;
+      case 'gold': return r.goldEarned;
+      case 'cp': return combatPower(p);
+    }
+    return 0;
+  }
+  // 업적마다: 받은 단계 수, 지금 값, 받을 수 있는 단계 수와 보석
+  function achList(p) {
+    return D.ACH.map((a) => {
+      const done = p.ach[a.id] || 0, v = achValue(p, a.id);
+      let ready = 0, gems = 0;
+      for (let i = done; i < a.steps.length && v >= a.steps[i][0]; i++) { ready++; gems += a.steps[i][1]; }
+      return { def: a, done, value: v, ready, gems, next: a.steps[done] || null };
+    });
+  }
+  const achReady = (p) => achList(p).reduce((s, a) => s + a.ready, 0);
+  function claimAch(p, id) {
+    const a = achList(p).find((x) => x.def.id === id); if (!a || !a.ready) return 0;
+    p.ach[id] = a.done + a.ready; earn(p, 0, a.gems); return a.gems;
+  }
+  function claimAllAch(p) { let g = 0; for (const a of D.ACH) g += claimAch(p, a.id); return g; }
+
+  // ───────── 정산 (5.3, 2.4 이전 방식 — 시험용으로만 남김) ─────────
   function calcReward(run, st) {
     const { wave, kills } = run;
     const e = kills.elite * (1 + st.eliteReward), b = kills.boss * (1 + st.bossReward);
@@ -320,5 +391,5 @@
   }
 
   T.META = { setKey, newProfile, load, save, reset, exportCode, importCode, backupInfo, replaceProfile, restoreBackup, lvOf, nodeState, unlock, unlockedMinions, speedMax, itemStats, itemName, computeStats,
-    rollGrade, pull, equipItem, unequipSlot, enhance, autoEquip, afterGain, bestItemFor, spareOf, synth, synthAll, dismantle, combatPower, toggleFamiliar, buyMount, upgradeMount, setFormation, calcReward, applyReward };
+    earn, reachWave, mineOpen, mineRate, mineTick, upgradeMine, achValue, achList, achReady, claimAch, claimAllAch, rollGrade, pull, equipItem, unequipSlot, enhance, autoEquip, afterGain, bestItemFor, spareOf, synth, synthAll, dismantle, combatPower, toggleFamiliar, buyMount, upgradeMount, setFormation, calcReward, applyReward };
 })(typeof window !== 'undefined' ? (window.TLO = window.TLO || {}) : (global.TLO = global.TLO || {}));

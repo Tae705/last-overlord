@@ -1,4 +1,6 @@
 // 앱 진입점: 화면 크기 맞춤, 저장, 전투 루프(고정 시간 간격), 배속, 단축키
+// 2.4: 전투는 끝나지 않는다. 로비·연구·장비 화면을 보는 동안에도 뒤에서 계속 싸우고,
+//      쓰러뜨린 적의 골드·보석과 광산 수입은 실시간으로 지갑에 들어온다.
 (function (T) {
   'use strict';
   const D = T.DATA, M = T.META, UI = T.UI, B = D.BAL;
@@ -25,82 +27,109 @@
   document.addEventListener('dblclick', (e) => { if (!typing(e)) e.preventDefault(); });
 
   const app = {
-    p: M.load(), battle: null, renderer: null, speed: 1, paused: false, menuOpen: false, acc: 0,
+    p: M.load(), battle: null, renderer: null, speed: 1, paused: false, menuOpen: false, acc: 0, view: 'menu',
     stats() { return M.computeStats(this.p); },
     scale: () => scale,
-    save() { M.save(this.p); },
-    go(name, arg) { this.endBattleView(); UI.go(name, arg); },
+    save() { M.save(this.p); this.dirty = false; },
+    // 능력치가 바뀌는 일(연구·장비·편성…)을 하면 싸우는 중인 전투에도 바로 반영
+    refreshBattle() { if (this.battle) { M.setFormation(this.p, this.p.formation); this.battle.setStats(this.stats(), this.p.formation); } },
+    go(name, arg) { this.hideBattle(); UI.go(name, arg); },
     applySettings() { if (this.renderer) this.renderer.setOptions({ reduceMotion: this.p.settings.reduceMotion, dmgNumbers: this.p.settings.dmgNumbers }); if (this.battle) this.battle.fast = !!this.p.settings.fast; },
-    loadProfile(p) { this.endBattleView(); this.p = p; this.applySettings(); UI.go('lobby'); },
-    resetSave() { M.reset(); this.p = M.newProfile(); if (DEV) devBoost(this.p); this.save(); UI.go('lobby'); UI.toast('저장 데이터를 초기화했습니다.'); },
-
-    startBattle() {
-      UI.clear(); UI.closeModal();
-      const st = this.stats();
-      M.setFormation(this.p, this.p.formation);
-      const opts = { fast: this.p.settings.fast };
+    newBattle() {
+      const st = this.stats(); M.setFormation(this.p, this.p.formation);
+      const opts = { fast: this.p.settings.fast, wave: this.p.wave, auto: !!this.p.autoBoss };
       if (DEV && params.has('seed')) opts.seed = +params.get('seed');
+      if (DEV && params.has('wave')) opts.wave = +params.get('wave');
       this.battle = new T.Battle(st, this.p.formation, opts);
-      if (DEV && params.has('wave')) jumpTo(this.battle, +params.get('wave'), +params.get('fill') || 0);
-      if (DEV && params.has('pre')) { const b = this.battle; for (let i = 0; i < +params.get('pre') * 60 && !b.over; i++) { b.step(B.fixedDt); if (i % 120 === 0) b.takeEvents(); } }
-      this.speed = Math.min(this.p.speed || 1, st.speedMax); this.paused = false; this.resetClock(); this.realSpeed = 0; this.ended = false;
+      this.speed = Math.min(this.p.speed || 1, st.speedMax); this.resetClock(); syncKills = { ...this.battle.kills };
+      if (DEV && params.has('fill')) fill(this.battle, +params.get('fill'));
+      if (this.renderer) { this.renderer.fx.list.length = 0; this.renderer.fx.nums.length = 0; }
+      this.battle.takeEvents();
+    },
+    loadProfile(p) { this.p = p; this.newBattle(); this.applySettings(); this.go('lobby'); },
+    resetSave() { M.reset(); this.p = M.newProfile(); if (DEV) devBoost(this.p); this.save(); this.newBattle(); this.go('lobby'); UI.toast('저장 데이터를 초기화했습니다.'); },
+
+    // 전장 화면 보이기 / 숨기기 (전투는 어느 쪽이든 계속된다)
+    showBattle() {
+      UI.clear(); UI.closeModal(); this.view = 'battle';
       canvas.style.display = 'block';
-      this.renderer.fx.list.length = 0; this.renderer.fx.nums.length = 0;
-      this.applySettings();
-      UI.hud.build(st);
-      this.handleEvents(this.battle.takeEvents());
+      if (this.renderer) { this.renderer.fx.list.length = 0; this.renderer.fx.nums.length = 0; }
+      this.battle.takeEvents();
+      UI.hud.build(this.battle.st);
     },
-    endBattleView() { this.battle = null; this.menuOpen = false; UI.hud.hide(); canvas.style.display = 'none'; },
+    hideBattle() { this.view = 'menu'; this.menuOpen = false; UI.hud.hide(); canvas.style.display = 'none'; },
     setSpeed(s) {
-      const st = this.battle.st; if (s > st.speedMax) { UI.toast(s === 3 ? '×3 배속: 최고 웨이브 100 또는 연구 「고속 연산」' : '×5 배속: 최고 웨이브 1000 또는 연구 「병렬 사고」', true); return; }
-      this.speed = s; this.paused = false; this.p.speed = s; this.save(); UI.hud.setSpeed(s, false, st.speedMax);
+      const max = this.stats().speedMax; if (s > max) { UI.toast(s === 3 ? '×3 배속: 최고 웨이브 100 또는 연구 「고속 연산」' : '×5 배속: 최고 웨이브 1000 또는 연구 「병렬 사고」', true); return; }
+      this.speed = s; this.paused = false; this.p.speed = s; this.save(); UI.hud.setSpeed(s, false, max);
     },
-    togglePause() { this.paused = !this.paused; UI.hud.setSpeed(this.speed, this.paused, this.battle.st.speedMax); },
+    togglePause() { this.paused = !this.paused; UI.hud.setSpeed(this.speed, this.paused, this.stats().speedMax); },
     openMenu() {
-      if (!this.battle || this.battle.over || this.menuOpen) return;
-      this.menuOpen = true; const wasPaused = this.paused; this.paused = true; UI.hud.setSpeed(this.speed, true, this.battle.st.speedMax);
-      UI.pauseMenu(() => { this.menuOpen = false; this.paused = wasPaused; if (this.battle) UI.hud.setSpeed(this.speed, this.paused, this.battle.st.speedMax); }, () => { this.menuOpen = false; this.battle.retreat(); this.handleEvents(this.battle.takeEvents()); });
+      if (this.view !== 'battle' || this.menuOpen) return;
+      this.menuOpen = true;
+      UI.pauseMenu(() => { this.menuOpen = false; });
     },
+    challenge() {
+      const b = this.battle;
+      if (b.mode === 'boss') { UI.toast('이미 보스와 싸우는 중입니다.'); return; }
+      if (b.challenge()) { this.paused = false; UI.hud.setSpeed(this.speed, false, this.stats().speedMax); this.handleEvents(b.takeEvents()); UI.hud.setBoss(b); }
+    },
+    setAuto(on) { const b = this.battle; b.auto = on; b.autoT = Math.min(b.autoT, 1); this.p.autoBoss = on; this.save(); UI.hud.setBoss(b); },
     hudAction(a, arg) {
-      if (!this.battle || this.battle.over) return;
       if (a === 'pause') this.togglePause();
       else if (a === 'speed') this.setSpeed(+arg);
-      else if (a === 'menu') this.openMenu();
+      else if (a === 'menu') this.go('lobby');
+      else if (a === 'boss') this.challenge();
+      else if (a === 'auto') this.setAuto(!this.battle.auto);
     },
+    // 전투에서 나온 일 처리
     handleEvents(evs) {
       if (!evs.length) return;
-      this.renderer.handle(evs);
+      if (this.view === 'battle') this.renderer.handle(evs);
       for (const e of evs) {
-        if (e.type === 'nox') UI.hud.nox(e.key, e.name);
-        else if (e.type === 'over') this.onOver();
+        if (e.type === 'nox' && this.view === 'battle') UI.hud.nox(e.key, e.name);
+        else if (e.type === 'clear' || e.type === 'bossfail' || e.type === 'pushback') {
+          if (this.view === 'battle') UI.hud.setBoss(this.battle);
+          else UI.toast(e.type === 'clear' ? `W${e.wave} 보스 격파! 다음 웨이브로 전진합니다.` : e.type === 'bossfail' ? `W${e.wave} 보스 도전 실패 — 이 웨이브에서 계속 파밍합니다.` : `방어선 붕괴 — W${e.to}(으)로 물러났습니다.`, e.type !== 'clear');
+        }
       }
     },
-    onOver() {
-      if (this.ended) return; this.ended = true;
-      const b = this.battle, run = b.result, st = b.st;
-      const reward = M.calcReward(run, st);
-      const newBest = M.applyReward(this.p, run, reward);           // 정산은 한 번만 (run.settled)
-      this.save();
-      UI.hud.nox('over');
-      setTimeout(() => { if (this.battle === b) { this.endBattleView(); UI.result(run, reward, newBest, st); } }, run.reason === 'retreat' ? 200 : 1600);
-    },
   };
+
+  // ───────── 전투 → 저장 데이터 (실시간 수급) ─────────
+  let syncKills = { normal: 0, elite: 0, boss: 0 }, lastSave = 0, lastMine = 0, lastUi = 0;
+  const income = [];                                    // 최근 1분 수입 (화면 표시용)
+  function sync(now) {
+    const b = app.battle, p = app.p; if (!b) return;
+    const g = b.earned.gold, gm = Math.floor(b.earned.gems);
+    if (g || gm) { b.earned.gold = 0; b.earned.gems -= gm; M.earn(p, g, gm); income.push([now, g, gm]); app.dirty = true; }
+    for (const k of ['normal', 'elite', 'boss']) { const d = b.kills[k] - syncKills[k]; if (d > 0) { p.record[k] += d; app.dirty = true; } }
+    syncKills = { ...b.kills };
+    if (b.cleared.length) { for (const w of b.cleared) M.reachWave(p, w + 1); b.cleared.length = 0; app.save(); }
+    if (b.wave !== p.wave) { p.wave = b.wave; app.dirty = true; }
+    if (b.auto !== !!p.autoBoss) { p.autoBoss = b.auto; app.dirty = true; }
+    if (now - lastMine > 1000) { lastMine = now; const r = M.mineTick(p); if (r.gold || r.gems) { income.push([now, r.gold, r.gems]); app.dirty = true; } }
+    while (income.length && now - income[0][0] > 60000) income.shift();
+    if (now - lastUi > 500) { lastUi = now; UI.tick(p); }
+    if (app.dirty && now - lastSave > 5000) { lastSave = now; app.save(); }
+  }
+  function incomeRate() { let g = 0, gm = 0; for (const [, a, c] of income) { g += a; gm += c; } return { gold: g, gems: gm }; }   // 최근 1분
+  app.incomeRate = incomeRate;
 
   function devBoost(p) { p.gold += 1e9; p.gems += 1e6; p.bestWave = Math.max(p.bestWave, 2500); }
   // ?dev=1&devall=1 : 모든 연구·장비·사역마·탈것을 갖춘 상태로 미리 보기
   function devAll(p) {
-    p.gold = 1e13; p.gems = 1e8; p.bestWave = 9999;
+    p.gold = 1e13; p.gems = 1e8; p.bestWave = 9999; p.wave = 3000;
     for (let k = 0; k < 40; k++) for (const n of D.RESEARCH) M.unlock(p, n.id);
     for (let k = 0; k < 60; k++) { M.pull(p, 'equip', 10); M.pull(p, 'fam', 10); }
     M.autoEquip(p); p.famEquip = [];
     for (const id of ['hellfox', 'stormcrow']) { const k = Object.keys(p.familiars).filter((q) => p.familiars[q].id === id).sort((a, b) => p.familiars[b].g - p.familiars[a].g)[0]; if (k) M.toggleFamiliar(p, k); }
-    p.mounts = { warhorse: 20, airship: 30 }; p.mountEquip = 'airship';
+    p.mounts = { warhorse: 20, airship: 30 }; p.mountEquip = 'airship'; p.mine = { gold: 40, gem: 25, at: Date.now(), gemFrac: 0 };
     M.setFormation(p, ['minion_bone_knight', 'minion_cursed_archer', 'minion_abyss_witch', 'minion_fallen_knight', 'minion_magitech_golem']);
   }
-  // 시험용: ?wave=N 부터 시작, ?fill=K 마리를 미리 배치
-  function jumpTo(b, w, fill) {
-    b.queue = []; b.startWave(w);
-    for (let i = 0; i < fill; i++) { const races = Object.keys(D.RACES).filter((r) => D.RACES[r].first <= w); const r = races[i % races.length]; b.spawn({ def: b.defFor(r, i % 9 ? 'normal' : 'elite'), tier: i % 9 ? 'normal' : 'elite' }); const e = b.enemies[b.enemies.length - 1]; e.y = 120 + Math.random() * (e.stopY - 120); }
+  // 시험용: ?fill=K 마리를 미리 배치
+  function fill(b, n) {
+    const w = b.wave;
+    for (let i = 0; i < n; i++) { const races = Object.keys(D.RACES).filter((r) => D.RACES[r].first <= w); const r = races[i % races.length]; b.spawn({ def: b.defFor(r, i % 9 ? 'normal' : 'elite'), tier: i % 9 ? 'normal' : 'elite' }); const e = b.enemies[b.enemies.length - 1]; e.y = 120 + Math.random() * (e.stopY - 120); }
   }
 
   // ───────── 루프 ─────────
@@ -112,23 +141,23 @@
   let clock = performance.now(), realAvg = 0, catchUp = null;
   function advanceClock(now) {
     const dt = Math.max(0, (now - clock) / 1000); clock = now;
-    const b = app.battle;
-    if (b && !b.over && !app.paused && (bgRun() || !document.hidden)) app.acc = Math.min(app.acc + dt * app.speed, CATCHUP_CAP);
+    if (app.battle && !app.paused && (bgRun() || !document.hidden)) app.acc = Math.min(app.acc + dt * app.speed, CATCHUP_CAP);
     return dt;
   }
   app.resetClock = () => { clock = performance.now(); app.acc = 0; catchUp = null; };
   // 정해진 시간(ms) 안에서 밀린 전투를 계산한다. 화면 효과는 만들지 않는다.
   function runBudget(b, ms) {
     const t0 = performance.now(); let steps = 0;
-    while (app.acc >= B.fixedDt && !b.over) {
+    while (app.acc >= B.fixedDt) {
       b.step(B.fixedDt); app.acc -= B.fixedDt; steps++;
       if ((steps & 127) === 0) { quiet(b); if (performance.now() - t0 > ms) break; }
     }
     quiet(b);
   }
   const probe = (b) => { if (DEV) document.body.dataset.simt = b.t.toFixed(1) + '/W' + b.wave; };   // 시험용 기록
-  function quiet(b) { b.takeEvents(); if (b.over && !app.ended) app.onOver(); }
-  function bgTitle(b) { document.title = b.over ? `☠ 함락 · W${b.wave} — 마왕성` : `W${b.wave} · 생존 ${b.alive}${b.alive >= 900 ? ' ⚠' : ''} — 마왕성`; }
+  const KEEP = { clear: 1, bossfail: 1, pushback: 1 };
+  function quiet(b) { app.handleEvents(b.takeEvents().filter((e) => KEEP[e.type])); sync(performance.now()); }
+  function bgTitle(b) { document.title = `W${b.wave}${b.mode === 'boss' ? ' 보스 도전' : ''} · 생존 ${b.alive}${b.alive >= 900 ? ' ⚠' : ''} — 마왕성`; }
 
   function frame(now) {
     const rawDt = advanceClock(now), realDt = Math.min(0.1, rawDt);
@@ -136,23 +165,23 @@
     if (b && !document.hidden) {
       if (rawDt > 1 && app.acc > 0.5) catchUp = catchUp || { total: app.acc };   // 탭이 얼었다 돌아옴
       let simDt = 0, info = 0;
-      if (catchUp && !b.over && !app.paused) {
+      if (catchUp && !app.paused) {
         runBudget(b, 25);
         if (app.acc < B.fixedDt * B.maxStepsPerFrame) catchUp = null;
         else info = `밀린 전투 계산 중 ${Math.floor((1 - app.acc / catchUp.total) * 100)}%`;
-      } else if (!app.paused && !b.over) {
+      } else if (!app.paused) {
         catchUp = null; let steps = 0;
-        while (app.acc >= B.fixedDt && steps < B.maxStepsPerFrame) { b.step(B.fixedDt); app.acc -= B.fixedDt; steps++; simDt += B.fixedDt; if (b.over) break; }
+        while (app.acc >= B.fixedDt && steps < B.maxStepsPerFrame) { b.step(B.fixedDt); app.acc -= B.fixedDt; steps++; simDt += B.fixedDt; }
         if (steps >= B.maxStepsPerFrame) app.acc = Math.min(app.acc, B.fixedDt);   // 기기가 느리면 밀린 시간은 버린다 (실제 배속 표시)
         realAvg = realAvg * 0.9 + (simDt / Math.max(realDt, 1e-4)) * 0.1;
-        if (!app.paused && app.speed > 1 && realAvg < app.speed * 0.85) info = realAvg;
+        if (app.speed > 1 && realAvg < app.speed * 0.85 && app.view === 'battle') info = realAvg;
       }
-      if (catchUp) b.takeEvents(); else app.handleEvents(b.takeEvents());
-      if (b.over && !app.ended) app.onOver();
-      probe(b);
-      if (app.battle === b) {
+      if (catchUp) quiet(b); else app.handleEvents(b.takeEvents());
+      sync(now); probe(b);
+      if (document.title !== TITLE) document.title = TITLE;
+      if (app.view === 'battle') {
         app.renderer.draw(b, realDt, simDt);
-        UI.hud.update(b, realDt, info, app.p, M.calcReward({ wave: b.wave, kills: b.kills }, b.st));
+        UI.hud.update(b, realDt, info, app.p, incomeRate());
       }
     }
     requestAnimationFrame(frame);
@@ -162,7 +191,7 @@
     if (!document.hidden) return;
     advanceClock(performance.now());
     const b = app.battle; if (!b) return;
-    if (bgRun() && !app.paused) runBudget(b, 40);
+    if (bgRun() && !app.paused) runBudget(b, 40); else sync(performance.now());
     bgTitle(b); probe(b);
   }
   (function startTicker() {
@@ -176,22 +205,26 @@
   document.addEventListener('visibilitychange', () => {
     const b = app.battle;
     if (document.hidden) {
-      if (b && !b.over && !app.paused && !bgRun()) app.togglePause();     // 설정을 끄면 예전처럼 일시정지
+      if (b && !app.paused && !bgRun()) app.togglePause();     // 설정을 끄면 예전처럼 일시정지
       if (b) bgTitle(b);
+      app.save();
     } else {
       document.title = TITLE; advanceClock(performance.now());
-      if (b && !b.over && app.acc > 0.5) catchUp = { total: app.acc };
+      if (b && app.acc > 0.5) catchUp = { total: app.acc };
     }
   });
+  addEventListener('pagehide', () => app.save());
   if (DEV && params.has('fakehidden')) Object.defineProperty(document, 'hidden', { get: () => true });   // 시험용
 
   // ───────── 단축키 (4.4) ─────────
   addEventListener('keydown', (e) => {
-    const b = app.battle; if (!b || b.over) return;
-    if (UI.modalOpen()) { if (e.key === 'Escape') { UI.closeModal(); app.menuOpen = false; app.paused = false; UI.hud.setSpeed(app.speed, false, b.st.speedMax); } return; }
+    if (app.view !== 'battle' || typing(e)) return;
+    if (UI.modalOpen()) { if (e.key === 'Escape') { UI.closeModal(); app.menuOpen = false; } return; }
     if (e.code === 'Space') { e.preventDefault(); app.togglePause(); }
     else if (e.key >= '1' && e.key <= '4') app.setSpeed(UI.SPEEDS[+e.key - 1]);
     else if (e.key === 'Escape') app.openMenu();
+    else if (e.key === 'b' || e.key === 'B') app.challenge();
+    else if (e.key === 'a' || e.key === 'A') app.setAuto(!app.battle.auto);
   });
 
   // ───────── 시작 ─────────
@@ -204,11 +237,13 @@
   const assets = T.Render.loadAssets(() => {
     clearInterval(tick); bar.style.width = '100%';
     app.renderer = new T.Render.Renderer(canvas, assets, {});
-    app.applySettings();
+    const away = M.mineTick(app.p); app.save();           // 꺼 둔 동안 광산이 캔 것
+    app.newBattle(); app.applySettings();
     canvas.style.display = 'none';
     setTimeout(() => document.getElementById('loading').remove(), 150);
-    if (params.get('auto') === 'battle') app.startBattle();
+    if (params.get('auto') === 'battle') app.showBattle();
     else UI.go(params.get('screen') || 'lobby');
+    if (away.sec > 120 && (away.gold >= 1 || away.gems >= 1)) UI.awayReport(away);
     requestAnimationFrame((t) => { clock = t; frame(t); });
   });
   T.app = app;

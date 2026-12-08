@@ -14,6 +14,7 @@
     tiers: {
       normal: { name: '일반', hp: 1, atk: 1, reward: 1 },
       elite: { name: '엘리트', hp: 6, atk: 2, reward: 5 },
+      gate: { name: '수문장', hp: 60, atk: 3, reward: 50 },
       mid: { name: '중보스', hp: 60, atk: 4, reward: 50 },
       big: { name: '대보스', hp: 400, atk: 6, reward: 200 },
       legend: { name: '전설 보스', hp: 3000, atk: 10, reward: 1000 },
@@ -25,6 +26,26 @@
     field: { w: 1080, h: 1920, horizon: 210, wallY: 1480, meleeStop: [1380, 1438], rangedStop: [1170, 1270], bossStop: 1300, stealthY: 820, overlordX: 540, overlordY: 1600 },   // 세로형 1080×1920
     fixedDt: 1 / 60, maxStepsPerFrame: 8,
     startGems: 1000,                                 // 새 마왕 지원금 (5.2 초반 가챠 여유)
+  };
+  // ───────── 스테이지 (2.4 개정): 웨이브 파밍 + 보스 도전 ─────────
+  // 지금 웨이브의 적이 끝없이 반복해서 온다(파밍). 「보스 도전」으로 그 웨이브의 수문장을 제한 시간 안에
+  // 쓰러뜨리면 다음 웨이브로 넘어간다. 실패하면 지금 웨이브에서 계속 파밍한다.
+  const STAGE = {
+    bossTime: 60,                                   // 보스 제한 시간 (초)
+    bossBase: 30, bossPerN: 4,                      // 보스 체력 = 일반 적 체력 × (30 + 4 × 그 웨이브 적 수) × 등급 배율
+    bossMul: { gate: 1, mid: 2, big: 2.5, legend: 4 },
+    bossHard: (w) => (1 + 24 * (1 - Math.exp(-w / 150))) * Math.exp(w / 7200),  // 초반 1배 → W400 약 25배 → W9999 약 100배 (모든 성장을 끝낸 마왕이 W9999 보스를 1분 안에 겨우 잡도록)
+    autoDelay: 3,                                   // 자동 도전: 새 웨이브에서 몇 초 파밍한 뒤 도전
+    pushback: 0.05,                                 // 생존 적 1,001 → 웨이브의 5%(최소 1)만큼 뒤로 밀려남
+  };
+  // 실시간 보상: 적을 쓰러뜨리는 순간 지갑에 들어온다
+  const REWARD = {
+    // 적 1명 보상 = 웨이브 기준값 × 8 / (그 웨이브 적 수 + 5) → 웨이브가 오를수록 분당 수입이 고르게(직선으로) 는다
+    gold: (w) => ((3 + w * 0.1) * 8) / (waveCount(w) + 5),
+    gems: (w) => ((0.04 + w * 0.0004) * 8) / (waveCount(w) + 5),   // 소수는 쌓였다가 1개씩
+    tierMul: { normal: 1, elite: 5 },
+    bossGold: (w, mul) => (3 + w * 0.1) * 15 * mul,  // 보스 첫 돌파
+    bossGems: (w, mul) => Math.round((6 + w * 0.008) * mul),
   };
   const waveCount = (w) => 3 + Math.floor(w / BAL.nLinear) + Math.floor((w * w) / BAL.nQuad);
   function eliteCount(w) {
@@ -124,7 +145,8 @@
     legion: { name: '소환·군단', angle: 167.1, color: '#B49CFF' },
     tech: { name: '마도 공학', angle: 218.6, color: '#36E2D2' },
   };
-  const N = (id, br, i, lat, type, name, desc, o) => ({ id, br, i, lat, type, name, desc, max: 1, cost: 100, grow: 1.2, eff: {}, ...o });
+  const N = (id, br, i, lat, type, name, desc, o) => ({ id, br, i, lat, type, name, desc, max: 1, cost: 100, grow: RESEARCH_GROW, eff: {}, ...o });
+  const RESEARCH_GROW = 1.4;                         // 2.4: 실시간 수급에 맞춰 레벨당 비용 증가율 1.2 → 1.4
   const RESEARCH = [
     N('core', null, 0, 0, 'core', 'NOX 코어', 'NOX의 중심 연산 장치. 모든 연구는 여기서 시작한다.', { cost: 0, parent: null }),
     // 공격
@@ -158,7 +180,7 @@
     N('l2', 'loot', 2, 0, 'normal', '성물 감정', '보석 획득 +5%', { max: 30, cost: 150, eff: { gemPct: 0.05 }, parent: 'l1' }),
     N('l3', 'loot', 3, -1, 'enhance', '사냥꾼의 전리품', '엘리트 처치 보상 +20%', { max: 10, cost: 800, eff: { eliteReward: 0.2 }, parent: 'l2' }),
     N('l4', 'loot', 3, 1, 'enhance', '영웅 사냥', '보스 처치 보상 +20%', { max: 10, cost: 800, eff: { bossReward: 0.2 }, parent: 'l2' }),
-    N('l5', 'loot', 4, 0, 'final', '마왕의 재정', '정산 보상 +30%', { cost: 25000, eff: { settleBonus: 0.3 }, parents: ['l3', 'l4'] }),
+    N('l5', 'loot', 4, 0, 'final', '마왕의 재정', '골드·보석 획득 +30%', { cost: 25000, eff: { settleBonus: 0.3 }, parents: ['l3', 'l4'] }),
     // 소환·군단 (부하)
     N('m1', 'legion', 1, 0, 'enhance', '흑검 계약', '부하 「흑검 해골기사」 해금', { cost: 150, req: 10, eff: { minion: 'minion_bone_knight' }, parent: 'core' }),
     N('m2', 'legion', 2, -1, 'enhance', '저주의 활', '부하 「저주 사수」 해금', { cost: 600, req: 30, eff: { minion: 'minion_cursed_archer' }, parent: 'm1' }),
@@ -167,21 +189,21 @@
     N('m5', 'legion', 3, 1, 'enhance', '타락의 성배', '부하 「타락 기사」 해금', { cost: 8000, req: 150, eff: { minion: 'minion_fallen_knight' }, parent: 'm3' }),
     N('m6', 'legion', 4, 1.4, 'enhance', '사령 금서', '부하 「사령술사」 해금', { cost: 20000, req: 250, eff: { minion: 'minion_necromancer' }, parent: 'm5' }),
     N('m7', 'legion', 4, -1.4, 'core', '군단 확장 I', '편성 슬롯 4칸', { cost: 15000, req: 200, eff: { minionSlots: 1 }, parent: 'm4' }),
-    N('m8', 'legion', 5, 0, 'core', '군단 확장 II', '편성 슬롯 5칸', { cost: 150000, req: 800, eff: { minionSlots: 1 }, parents: ['m6', 'm7'] }),
+    N('m8', 'legion', 5, 0, 'core', '군단 확장 II', '편성 슬롯 5칸', { cost: 1500000, req: 800, eff: { minionSlots: 1 }, parents: ['m6', 'm7'] }),
     N('m9', 'legion', 4, 0, 'normal', '군단의 지배', '모든 부하의 능력치 비율 +2%p', { max: 15, cost: 400, eff: { minionRatio: 0.02 }, parents: ['m4', 'm5'] }),
     N('m10', 'legion', 2, 0, 'normal', '계약 강화', '사역마 효과 +6%', { max: 20, cost: 200, eff: { famPct: 0.06 }, parent: 'm1' }),
     N('m11', 'legion', 3, 0, 'core', '이중 계약', '사역마 장착 슬롯 +1', { cost: 6000, req: 80, eff: { famSlots: 1 }, parent: 'm10' }),
-    N('m12', 'legion', 6, 0, 'final', '군단의 주인', '부하 재등장 시간 절반, 부하 비율 +10%p', { cost: 300000, eff: { minionRatio: 0.1, respawnHalf: 1 }, parent: 'm8' }),
+    N('m12', 'legion', 6, 0, 'final', '군단의 주인', '부하 재등장 시간 절반, 부하 비율 +10%p', { cost: 8000000, eff: { minionRatio: 0.1, respawnHalf: 1 }, parent: 'm8' }),
     // 마도 공학
     N('t1', 'tech', 1, 0, 'enhance', '고속 연산', '배속 ×3 해금', { cost: 300, eff: { speed: 3 }, parent: 'core' }),
     N('t9', 'tech', 2, 1.3, 'normal', 'NOX 출력 강화', 'NOX 공격 피해 +15%', { max: 20, cost: 120, eff: { noxDmg: 0.15 }, parent: 't1' }),
     N('t2', 'tech', 2, 0, 'era', '룬 각인 기술', '시대 2 「고대 마법 연구」 해금', { cost: 10000, req: 100, eff: { era: 2 }, parent: 't1' }),
     N('t4', 'tech', 2, -1.3, 'enhance', '병렬 사고', '배속 ×5 해금', { cost: 3000, req: 50, eff: { speed: 5 }, parent: 't1' }),
-    N('t3', 'tech', 3, 0, 'era', '마력 엔진', '시대 3 「마법 공학」 해금 · 탈것 슬롯', { cost: 80000, req: 500, eff: { era: 3, mountSlot: 1 }, parent: 't2' }),
-    N('t5', 'tech', 4, -1, 'enhance', '자율 기병 설계', '부하 「마도 기공병」 해금', { cost: 120000, req: 500, eff: { minion: 'minion_magitech_golem' }, parent: 't3' }),
-    N('t6', 'tech', 4, 1, 'era', '기계 병기 설계도', '시대 4 「기계 병기」 해금', { cost: 600000, req: 2000, eff: { era: 4 }, parent: 't3' }),
-    N('t7', 'tech', 5, 0, 'era', '특이점 코어', '시대 5 「첨단 마도 기술」 해금', { cost: 5000000, req: 5000, eff: { era: 5 }, parents: ['t5', 't6'] }),
-    N('t8', 'tech', 6, 0, 'final', 'NOX 완전 각성', '모든 장비 효과 +15%', { cost: 20000000, eff: { equipPct: 0.15 }, parent: 't7' }),
+    N('t3', 'tech', 3, 0, 'era', '마력 엔진', '시대 3 「마법 공학」 해금 · 탈것 슬롯', { cost: 300000, req: 500, eff: { era: 3, mountSlot: 1 }, parent: 't2' }),
+    N('t5', 'tech', 4, -1, 'enhance', '자율 기병 설계', '부하 「마도 기공병」 해금', { cost: 800000, req: 500, eff: { minion: 'minion_magitech_golem' }, parent: 't3' }),
+    N('t6', 'tech', 4, 1, 'era', '기계 병기 설계도', '시대 4 「기계 병기」 해금', { cost: 5000000, req: 2000, eff: { era: 4 }, parent: 't3' }),
+    N('t7', 'tech', 5, 0, 'era', '특이점 코어', '시대 5 「첨단 마도 기술」 해금', { cost: 60000000, req: 5000, eff: { era: 5 }, parents: ['t5', 't6'] }),
+    N('t8', 'tech', 6, 0, 'final', 'NOX 완전 각성', '모든 장비 효과 +15%', { cost: 300000000, eff: { equipPct: 0.15 }, parent: 't7' }),
   ];
   for (const n of RESEARCH) n.parents = n.parents || (n.parent ? [n.parent] : []);
   const RNODE = Object.fromEntries(RESEARCH.map((n) => [n.id, n]));
@@ -212,7 +234,7 @@
     [90, 7, 2.5, 0.5, 0, 0, 0], [85, 10, 4, 0.9, 0.1, 0, 0], [78, 14, 6, 1.7, 0.3, 0, 0], [70, 18, 8, 3.5, 0.5, 0, 0],
     [60, 22, 12, 5, 0.9, 0.1, 0], [50, 25, 15, 7.5, 2, 0.45, 0.05],
   ];
-  const GACHA = { cost1: 100, cost10: 1000, perLevel: 100, maxLevel: 10 };
+  const GACHA = { cost1: 100, cost10: 1000, need: (lv) => 50 * lv, maxLevel: 10 };   // 2.5: Lv n → n+1에 50×n회 (Lv10까지 누적 2,250회)
 
   // ───────── 장비 (9장) ─────────
   // flat: 등급·시대로 크게 성장 · pct: 완만하게 성장
@@ -235,7 +257,7 @@
   const enhanceCost = (it) => (it.lv + 1) * (it.g + 1) * 4;
   const ENHANCE_MAX = 20;
   // 장비 합성: 같은 등급 여분 몇 개로 한 등급 위를 만드나 (노멀→레어, 레어→에픽, 에픽→유니크, 유니크→전설, 전설→신화)
-  const SYNTH = { need: [10, 8, 6, 5, 4] };
+  const SYNTH = { need: [10, 8, 8, 8, 8] };
 
   // ───────── 사역마 (10장) ─────────
   const FAMILIARS = [
@@ -273,18 +295,51 @@
   const MOUNT_MAX = 50;
 
   // ───────── NOX 대사 ─────────
+  // ───────── 광산 (W50 해금) ─────────
+  // 실시간으로 골드·보석을 캔다. 게임을 꺼 둔 동안에도 최대 12시간까지 쌓인다.
+  const MINE = {
+    unlockWave: 50, offlineCap: 12 * 3600,
+    gold: { name: '금광', rate: (lv, bw) => (lv ? lv * 3 * (1 + bw / 100) : 0), cost: (lv) => Math.round(3000 * Math.pow(1.22, lv)) },
+    gem: { name: '보석 광맥', rate: (lv) => (lv ? 0.02 * lv * Math.pow(1.04, lv) : 0), cost: (lv) => Math.round(8000 * Math.pow(1.3, lv)) },
+    max: 100,
+  };
+  // ───────── 업적 ─────────
+  // [목표, 보석]. 받은 단계는 profile.ach[id] 에 기록
+  const ACH = [
+    { id: 'wave', name: '웨이브 돌파', unit: '웨이브', steps: [[10, 300], [25, 500], [50, 1000], [100, 2000], [150, 2500], [200, 3000], [300, 4000], [400, 5000], [500, 6000], [750, 8000], [1000, 12000], [1500, 15000], [2000, 20000], [3000, 30000], [4000, 40000], [5000, 50000], [7500, 75000], [9999, 100000]] },
+    { id: 'kills', name: '용사 처치', unit: '명', steps: [[100, 200], [1000, 500], [5000, 1000], [20000, 2000], [100000, 4000], [500000, 8000], [2e6, 15000], [1e7, 30000], [5e7, 60000]] },
+    { id: 'elite', name: '엘리트 사냥', unit: '명', steps: [[10, 200], [100, 500], [1000, 1500], [10000, 4000], [100000, 10000], [1e6, 25000]] },
+    { id: 'boss', name: '보스 격파', unit: '회', steps: [[5, 300], [25, 800], [100, 2000], [300, 4000], [1000, 8000], [3000, 15000], [9999, 40000]] },
+    { id: 'research', name: 'NOX 연구', unit: '레벨', steps: [[5, 200], [20, 500], [50, 1000], [100, 2000], [200, 4000], [400, 8000], [700, 15000], [1000, 25000]] },
+    { id: 'era', name: '시대 발전', unit: '시대', steps: [[2, 2000], [3, 5000], [4, 12000], [5, 30000]] },
+    { id: 'minions', name: '마왕군 결성', unit: '부하', steps: [[1, 300], [3, 1000], [5, 3000], [7, 8000]] },
+    { id: 'pulls', name: '소환술사', unit: '회', steps: [[10, 200], [100, 800], [500, 2000], [2000, 5000], [10000, 15000], [50000, 40000]] },
+    { id: 'grade', name: '전설의 무구', unit: '등급', steps: [[1, 300], [2, 800], [3, 2000], [4, 5000], [5, 15000], [6, 40000]], fmt: 'grade' },
+    { id: 'synth', name: '연금술사', unit: '회', steps: [[1, 300], [10, 800], [50, 2000], [200, 5000], [1000, 12000]] },
+    { id: 'famDex', name: '사역마 도감', unit: '종', steps: [[1, 200], [3, 600], [6, 1500], [9, 3000], [11, 6000]] },
+    { id: 'mine', name: '광산 개발', unit: '레벨', steps: [[1, 500], [10, 1000], [30, 3000], [60, 6000], [100, 12000], [200, 30000]] },
+    { id: 'gold', name: '마왕의 금고', unit: '골드', steps: [[1e4, 200], [1e5, 500], [1e6, 1000], [1e7, 2000], [1e8, 4000], [1e9, 8000], [1e10, 15000], [1e11, 30000], [1e12, 60000]] },
+    { id: 'cp', name: '압도적 전투력', unit: '', steps: [[1e3, 300], [1e4, 800], [1e5, 2000], [1e6, 4000], [1e7, 8000], [1e8, 15000], [1e9, 30000], [1e10, 60000]] },
+  ];
+  const NOX_STAGE = {
+    clear: ['수문장 격파. 다음 웨이브로 전진합니다.', '돌파했습니다, 마왕님. 전선을 밀어 올립니다.', '보스 제거 완료. 더 강한 용사가 옵니다.'],
+    fail: ['시간 초과. 이 웨이브에서 더 강해진 뒤 다시 도전하십시오.', '수문장이 버텼습니다. 파밍을 계속합니다.'],
+    challenge: ['수문장 출현. 1분 안에 쓰러뜨리십시오.', '보스 도전 개시. 화력을 집중합니다.'],
+    pushback: ['방어선이 무너졌습니다. 후방 웨이브로 물러납니다.'],
+  };
   const NOX = {
     start: ['연산 개시. 용사단 접근을 감지했습니다.', '마왕님, 오늘도 정의가 몰려옵니다.', '전장 분석 완료. 출격합니다.'],
     boss: ['고위험 개체 접근. {name}입니다.', '{name} 확인. 화력을 집중하십시오.'],
     caution: ['생존 적 700 돌파. 대열이 두꺼워집니다.'],
-    danger: ['경고. 생존 적 900. 마왕성 함락이 임박했습니다.'],
+    danger: ['경고. 생존 적 900. 방어선이 무너지기 직전입니다.'],
     down: ['마왕님의 체력이 바닥났습니다. 5초간 재정비합니다.', '결계 붕괴. 재구축 중입니다.'],
     newRace: ['새로운 종족 「{name}」 합류를 감지했습니다.'],
     era: ['시대 진화 완료. 새로운 기술을 사용할 수 있습니다.'],
     over: ['마왕성 함락. 회수한 재화로 다시 강해지겠습니다.'],
   };
 
-  T.DATA = { BAL, waveCount, eliteCount, bossTier, hpScale, atkScale, RACES, ENEMIES, ENEMY, MINIONS, MINION, BR, RESEARCH, RNODE, nodeCost,
+  Object.assign(NOX, NOX_STAGE);
+  T.DATA = { BAL, STAGE, REWARD, MINE, ACH, NOX_STAGE, waveCount, eliteCount, bossTier, hpScale, atkScale, RACES, ENEMIES, ENEMY, MINIONS, MINION, BR, RESEARCH, RNODE, nodeCost,
     ERAS, GRADES, RATES, GACHA, SLOTS, SLOT, GRADE_FLAT, ERA_FLAT, gradePct, eraPct, DUP_SHARDS, enhanceCost, ENHANCE_MAX, SYNTH,
     FAMILIARS, FAMILIAR, FAM_GRADE, famMaxLv, famExpNeed, DUP_FAM_EXP, famPower, MOUNTS, MOUNT, mountUnlockCost, mountLvCost, MOUNT_MAX, NOX };
 })(typeof window !== 'undefined' ? (window.TLO = window.TLO || {}) : (global.TLO = global.TLO || {}));

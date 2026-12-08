@@ -107,7 +107,7 @@ kbd { font-family: var(--num); border: 2px solid var(--frame); padding: 0 10px; 
 .lobby-menu { position: absolute; left: var(--m); right: var(--m); top: 1080px; display: flex; flex-direction: column; gap: 16px; }
 .lobby-menu .btn-primary { height: 160px; font-size: 68px; font-family: var(--display); font-weight: 400; letter-spacing: .04em; }
 .lobby-menu .btn-primary .num { font-size: 34px; opacity: .7; }
-.menu-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.menu-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
 .mbtn { position: relative; height: 184px; background: var(--surface); clip-path: var(--cut); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; }
 .mbtn::before { content: ''; position: absolute; inset: 0; border: 2px solid var(--frame); clip-path: var(--cut); pointer-events: none; }
 .mbtn:active { background: var(--raised); }
@@ -130,7 +130,7 @@ kbd { font-family: var(--num); border: 2px solid var(--frame); padding: 0 10px; 
 .h-wallet { position: absolute; right: var(--m); top: 28px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; text-shadow: 0 3px 0 #000; }
 .h-wallet .row { display: flex; gap: 12px; align-items: center; font-size: 44px; }
 .h-wallet .exp { font-size: 28px; color: var(--muted); }
-.h-boss { position: absolute; left: var(--m); right: var(--m); top: 250px; text-align: center; }
+.h-boss { position: absolute; left: var(--m); right: var(--m); top: 360px; text-align: center; }
 .h-boss .nm { font-family: var(--display); font-size: 44px; color: #FFD7DB; text-shadow: 0 3px 0 #000; display: flex; justify-content: center; gap: 14px; align-items: center; }
 .h-boss .nm .crown { width: 40px; height: 30px; background: var(--gold); clip-path: polygon(0 100%, 0 20%, 25% 60%, 50% 0, 75% 60%, 100% 20%, 100% 100%); }
 .h-boss .bar { height: 30px; background: rgba(18,14,26,.9); margin-top: 10px; position: relative; border: 2px solid #5A1A2E; }
@@ -422,3 +422,65 @@ textarea.code:disabled { opacity: .5; }
 .fam-panel h4 { margin: 0; }
 .g-show { top: 290px; width: 330px; height: 330px; }
 .g-lv { top: 650px; }
+
+/* ───────── 2.4 실시간 수급 · 보스 도전 · 광산 · 업적 ───────── */
+.mbtn { height: 176px; padding: 0 4px; }
+.mbtn b { font-size: 34px; } .mbtn small { font-size: 23px; white-space: nowrap; }
+.mbtn.lock { opacity: .55; }
+.mbtn.lock .ico i { border-color: var(--disabled); }
+.lobby-stats div b { font-size: 44px; }
+.h-stage { position: absolute; left: var(--m); right: var(--m); top: 236px; display: flex; gap: 12px; }
+.h-stage button { position: relative; height: 104px; clip-path: var(--cut-s); display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.15; }
+.h-stage button::before { content: ''; position: absolute; inset: 0; border: 2px solid var(--frame); clip-path: var(--cut-s); pointer-events: none; }
+.h-stage .st-go { flex: 1; background: linear-gradient(180deg, #7A1E33, #4E1220); color: #FFE3E7; }
+.h-stage .st-go::before { border-color: #C43A55; }
+.h-stage .st-go b { font-family: var(--display); font-weight: 400; font-size: 44px; letter-spacing: .03em; }
+.h-stage .st-go small { font-size: 24px; color: #F3B9C3; }
+.h-stage .st-go:active:not(:disabled) { filter: brightness(1.2); }
+.h-stage .st-go:disabled { background: rgba(26,21,36,.94); color: var(--muted); }
+.h-stage .st-go:disabled::before { border-color: var(--frame); }
+.h-stage .st-go.fight:disabled { background: linear-gradient(180deg, #5A1426, #330A15); color: #FFD7DB; }
+.h-stage .st-go.fight small { font-size: 34px; color: #fff; font-weight: 700; }
+.h-stage .st-auto { width: 260px; background: rgba(26,21,36,.94); color: var(--muted); }
+.h-stage .st-auto b { font-size: 30px; } .h-stage .st-auto small { font-family: var(--num); font-weight: 700; font-size: 34px; }
+.h-stage .st-auto.on { background: #1F3312; color: var(--primary); }
+.h-stage .st-auto.on::before { border-color: var(--primary); box-shadow: inset 0 0 18px rgba(140,255,63,.35); }
+.h-boss .timer { height: 10px; margin-top: 8px; background: rgba(18,14,26,.85); position: relative; }
+.h-boss .timer i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--caution); }
+.h-boss .timer i.low { background: var(--danger); }
+
+.mine-wrap, .ach-list { position: absolute; left: var(--m); right: var(--m); top: 280px; bottom: 40px; display: flex; flex-direction: column; gap: 22px; }
+.mine-wrap .nox-line { position: static; }
+.mine-card { display: flex; gap: 28px; padding: 30px; align-items: center; }
+.mine-art { width: 200px; height: 200px; flex: none; display: grid; place-items: center; background: radial-gradient(circle at 50% 60%, #2A2138, #150F1F); clip-path: var(--cut-s); }
+.mine-art i { width: 110px; height: 110px; transform: rotate(45deg); background: linear-gradient(135deg, #F7DE8E, var(--gold) 45%, #8B6A26); box-shadow: 0 0 40px rgba(242,200,91,.45); }
+.mine-art.ma-gem i { background: linear-gradient(135deg, #C9FFF8, var(--secondary) 45%, #146A63); box-shadow: 0 0 40px rgba(54,226,210,.45); }
+.mc-body { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.mc-top { display: flex; justify-content: space-between; align-items: baseline; }
+.mc-top h3 { font-size: 44px; margin: 0; } .mc-top b { font-size: 40px; color: var(--overlord-hi); }
+.mc-body .kv b.up { color: var(--primary); } .mc-body .kv b small { font-size: 26px; }
+.mc-body .btn { margin-top: 14px; }
+.mine-sum { padding: 20px 30px; }
+.mine-lock { position: absolute; left: var(--m); right: var(--m); top: 320px; padding: 50px; display: flex; flex-direction: column; align-items: center; gap: 22px; text-align: center; }
+.mine-lock .mine-art i { background: linear-gradient(135deg, #4A4058, #2A2138); box-shadow: none; }
+.mine-lock h2 { margin: 0; font-size: 56px; } .mine-lock p { font-size: 32px; margin: 0; }
+.mine-lock .bar, .ach-row .bar { position: relative; width: 100%; height: 34px; background: var(--sunken); }
+.mine-lock .bar i, .ach-row .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--overlord); }
+.subbar .all-btn { margin-left: auto; }
+.subbar .all-btn .gem { margin: 0 6px 0 10px; }
+.ach-list { gap: 14px; }
+.ach-row { position: relative; display: flex; gap: 22px; align-items: center; padding: 22px 24px; background: var(--surface); clip-path: var(--cut-s); flex: none; }
+.ach-row.ready { background: #1D2A14; } .ach-row.ready::before { content: ''; position: absolute; inset: 0; border: 2px solid var(--primary); clip-path: var(--cut-s); pointer-events: none; }
+.ach-row.all { opacity: .6; }
+.ach-ico { position: relative; width: 96px; height: 96px; flex: none; display: grid; place-items: center; }
+.ach-ico i { position: absolute; width: 64px; height: 64px; transform: rotate(45deg); border: 4px solid var(--gold); background: rgba(242,200,91,.12); }
+.ach-ico b { position: relative; font-size: 34px; color: var(--gold); }
+.ach-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.ach-top { display: flex; justify-content: space-between; align-items: baseline; } .ach-top b { font-size: 36px; } .ach-top .hint { font-size: 24px; }
+.ach-goal { font-size: 26px; color: var(--muted); }
+.ach-row .bar { height: 30px; }
+.ach-row .bar span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 22px; text-shadow: 0 2px 2px #000; }
+.ach-row.ready .bar i { background: var(--primary); }
+.ach-row .btn-sm { width: 220px; flex: none; padding: 0 12px; gap: 6px; flex-direction: column; line-height: 1.1; }
+.ach-row .btn-sm small { font-size: 22px; }
+.mine-wrap > * { flex: none; }
