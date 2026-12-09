@@ -37,6 +37,28 @@
     $('#stage').appendChild(el); setTimeout(() => el.remove(), 1900);
   }
   const commit = () => { app.save(); app.refreshBattle(); cpPop(); };
+  // ───────── 꾹 누르기 반복 (연구 · 장비 강화) ─────────
+  // data-hold="이름" data-arg="1|10|100|max" 버튼. 누르는 즉시 한 번, 0.4초 뒤부터 점점 빠르게(최대 초당 20번) 반복.
+  // HOLD.fns[이름] = { begin(arg) → 기록할 값, step(arg) → 올린 횟수(0이면 멈춤), end(h) }
+  const HOLD = { fns: {}, cur: null, on: false };
+  function holdStop() { const h = HOLD.cur; if (!h) return; clearTimeout(h.t); HOLD.cur = null; const f = HOLD.fns[h.name]; if (f && f.end) f.end(h); }
+  function holdRun(h) { const f = HOLD.fns[h.name]; const got = f ? f.step(h.arg, h) : 0; h.got += got; return got; }
+  function holdLoop() { const h = HOLD.cur; if (!h) return; if (!holdRun(h)) { holdStop(); return; } h.gap = Math.max(50, h.gap * 0.85); h.t = setTimeout(holdLoop, h.gap); }
+  function holdStart(b) {
+    holdStop(); const f = HOLD.fns[b.dataset.hold]; if (!f) return;
+    const h = HOLD.cur = { name: b.dataset.hold, arg: b.dataset.arg, got: 0, gap: 160, t: 0, ...(f.begin ? f.begin(b.dataset.arg) : {}) };
+    if (!holdRun(h) || b.dataset.repeat === '0') { holdStop(); return; }
+    h.t = setTimeout(holdLoop, 400);
+  }
+  function holdInstall() {
+    if (HOLD.on) return; HOLD.on = true;
+    document.addEventListener('pointerdown', (e) => { const b = e.target.closest && e.target.closest('[data-hold]'); if (!b || b.disabled || e.button > 0) return; e.preventDefault(); holdStart(b); });
+    document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-hold]'); if (b && !b.disabled && e.detail === 0) { holdStart(b); holdStop(); } });   // 키보드
+    for (const ev of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(ev, holdStop);
+  }
+  // +1 · +N · MAX 버튼 묶음
+  const holdBtns = (name, steps, ok, maxN) => `<div class="hbuy">${steps.map((k, i) => `<button class="btn ${i ? 'btn-ghost' : 'btn-primary'}" data-hold="${name}" data-arg="${k}" ${k === 'max' ? 'data-repeat="0"' : ''} ${ok ? '' : 'disabled'}>${k === 'max' ? 'MAX' : '+' + k}<small>${k === 'max' && ok ? '+' + n0(maxN) : ''}</small></button>`).join('')}</div>`;
+
   // 장비를 새로 얻은 뒤: 전투력이 오르는 장비로 자동 장착하고 알려 준다
   function gained() {
     const ch = M.afterGain(app.p);
@@ -326,13 +348,17 @@
       let btn;
       if (n.id === 'core') btn = '<button class="btn btn-primary" disabled>연구 완료</button>';
       else if (s.maxed) btn = '<button class="btn btn-primary" disabled>최대 레벨</button>';
-      else btn = `<button class="btn btn-primary" data-act="buy" ${s.state === 'ready' ? '' : 'disabled'}>${s.lv ? '레벨 올리기' : '연구하기'}</button>`;
+      else if (n.max > 1) {
+        const ok = s.state === 'ready';
+        btn = holdBtns('rbuy', [1, 100, 'max'], ok, ok ? M.affordN(p, n.id) : 0);
+      } else btn = `<button class="btn btn-primary" data-hold="rbuy" data-arg="1" data-repeat="0" ${s.state === 'ready' ? '' : 'disabled'}>연구하기</button>`;
       const cost = s.maxed || n.id === 'core' ? '' : `<div class="cost ${p.gold >= s.cost ? '' : 'no'}">${coin}<span class="num">${big(s.cost)}</span></div>`;
       return `<div class="tp" style="--bc:${col}"><i></i>${n.br ? D.BR[n.br].name : 'NOX'} · ${TYPE_NAME[n.type]}${n.max > 1 ? ` · Lv <b class="num" style="color:var(--text)">${s.lv}</b> / ${n.max}` : ''}</div>
         <h2>${n.name}</h2>
         <div class="desc">${n.desc}${n.max > 1 ? '<div class="hint">레벨마다 효과가 쌓입니다.</div>' : ''}</div>
         <div class="cond">${conds.map(([ok, t]) => `<div><span class="${ok ? 'o' : 'x'}">${ok ? '●' : '○'}</span>${t}</div>`).join('')}</div>
-        <div class="buy">${cost}${btn}</div>`;
+        <div class="buy">${cost}${btn}</div>
+        ${n.max > 1 && !s.maxed ? '<p class="hint hold-hint">버튼을 꾹 누르고 있으면 빠르게 계속 올립니다.</p>' : ''}`;
     }
     const root = mount(`<div class="scr">
       <div class="tree-view" id="tv"><div class="tree" id="tree"></div></div>
@@ -341,7 +367,6 @@
       <div class="zoom"><button data-act="zin" aria-label="확대">+</button><button data-act="zout" aria-label="축소">−</button><button class="fit" data-act="zfit">전체</button></div>
       <aside class="rside panel nox-top" id="side"></aside>
     </div>`, {
-      buy: () => { if (M.unlock(p, sel)) { const n = D.RNODE[sel]; commit(); toast(`연구 완료: ${n.name}${n.max > 1 ? ' Lv.' + M.lvOf(p, sel) : ''}`); if (n.eff.era) toast(pick(D.NOX.era)); refresh(); } },
       zin: () => zoomAt(1.25), zout: () => zoomAt(1 / 1.25), zfit: () => { Object.assign(view, fitView()); apply(); },
     }, (root) => {
       const tv = $('#tv', root);
@@ -384,6 +409,11 @@
       for (const n of D.RESEARCH) { const [nx, ny] = pos[n.id]; const d = Math.hypot(nx - tx, ny - ty); if (d < bd) { bd = d; best = n; } }
       if (best && bd * view.s < Math.max(70, 60 * view.s)) { sel = best.id; refresh(); }
     }
+    HOLD.fns.rbuy = {
+      begin: () => ({ id: sel, lv0: M.lvOf(p, sel) }),
+      step: (k, h) => { const n = D.RNODE[h.id], got = M.unlockN(p, h.id, k === 'max' ? Infinity : +k); if (got) { if (n.eff.era) toast(pick(D.NOX.era)); app.save(); if (screenEl.contains(root)) refresh(); } return got; },
+      end: (h) => { if (!h.got) return; const n = D.RNODE[h.id]; app.refreshBattle(); cpPop(); toast(`연구 완료: ${n.name}${n.max > 1 ? ` Lv.${h.lv0} → ${M.lvOf(p, h.id)}` : ''}`); },
+    };
     function refresh() { apply(); $('#tree', root).innerHTML = treeHtml(); $('#side', root).innerHTML = sideHtml(); $('.wallet', root).outerHTML = wallet(p); }
     refresh();
   }
@@ -476,8 +506,8 @@
           <div><div class="gname grade-${it.g}">${g.name} · ${D.SLOT[it.slot].name} · 시대 ${it.era}</div><h2 class="grade-${it.g}">${M.itemName(it)}${it.lv ? ` +${it.lv}` : ''}</h2>
           <div class="hint">강화 <b class="num" style="color:var(--text)">${it.lv}/${D.ENHANCE_MAX}</b>${it.n ? ` · 여분 <b class="num" style="color:var(--text)">${it.n}</b>개 (합성 재료)` : ''} · ${cpLine}</div></div></div>
           <div class="lines">${lines}</div>
+          <div class="enh"><span class="ec ${p.shards >= ec ? '' : 'no'}">강화 ${shard}<span class="num">${it.lv >= D.ENHANCE_MAX ? '최대' : n0(ec)}</span></span>${it.lv >= D.ENHANCE_MAX ? '<span class="hint">최대 강화</span>' : holdBtns('enh', [1, 10, 'max'], p.shards >= ec, M.enhanceAfford(p, selKey))}</div>
           <div class="acts">
-            <button class="btn btn-ghost" data-act="enhance" ${it.lv >= D.ENHANCE_MAX || p.shards < ec ? 'disabled' : ''}>강화 ${shard}<span class="num">${it.lv >= D.ENHANCE_MAX ? '최대' : n0(ec)}</span></button>
             ${on ? '<button class="btn btn-ghost" data-act="unequip">장착 해제</button>' : `<button class="btn btn-primary" data-act="equipIt" ${lockd ? 'disabled' : ''}>${lockd ? '시대 2에 해금' : '장착하기'}</button>`}
           </div>`;
       }
@@ -498,6 +528,11 @@
       enhance: () => { if (M.enhance(p, selKey)) { commit(); re(); } },
       auto: () => { const ch = M.autoEquip(p); commit(); toast(ch.length ? `전투력이 오르는 장비로 바꿨습니다: ${ch.map((s2) => D.SLOT[s2].name).join(', ')}` : '이미 가장 강한 장비를 끼고 있습니다.'); selKey = p.equip[slot] || selKey; re(); },
       synth: () => synthModal(re),
+    };
+    HOLD.fns.enh = {
+      begin: () => ({ key: selKey, lv0: p.items[selKey] ? p.items[selKey].lv : 0 }),
+      step: (k, h) => { const got = M.enhanceN(p, h.key, k === 'max' ? Infinity : +k); if (got) { app.save(); if (screenEl.querySelector('.idetail')) re(); } return got; },
+      end: (h) => { if (!h.got) return; commit(); toast(`강화 +${h.lv0} → +${p.items[h.key].lv}`); if (screenEl.querySelector('.idetail')) re(); },
     };
     const re = () => mount(html(), handlers);
     re();
@@ -927,5 +962,5 @@
     ({ lobby, research, formation, equip, gacha, familiar, mount: mountScr, mine, ach, map: mapScr, tower, shop, dex }[name] || lobby)(arg);
   }
 
-  T.UI = { init(a) { app = a; screenEl = $('#screen'); }, go, clear, hud, pauseMenu, awayReport, towerResult, tick, settingsModal, dataModal, closeModal, modalOpen, toast, SPEEDS };
+  T.UI = { init(a) { app = a; screenEl = $('#screen'); holdInstall(); }, go, clear, hud, pauseMenu, awayReport, towerResult, tick, settingsModal, dataModal, closeModal, modalOpen, toast, SPEEDS };
 })(window.TLO = window.TLO || {});

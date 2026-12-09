@@ -105,6 +105,14 @@
     if (n.eff.era) p.era = Math.max(p.era, n.eff.era);
     return true;
   }
+  // 여러 레벨 한 번에: n번(또는 골드·최대 레벨이 허락하는 만큼) 올린다. 올린 횟수를 돌려준다.
+  function unlockN(p, id, n = 1) { let k = 0; while (k < n && unlock(p, id)) k++; return k; }
+  // 지금 골드로 몇 레벨 올릴 수 있는지 (실제로 올리지 않고 계산)
+  function affordN(p, id, cap = Infinity) {
+    const q = { ...p, research: { ...p.research } }; let k = 0;
+    while (k < cap && unlock(q, id)) k++;
+    return k;
+  }
   const unlockedMinions = (p) => D.MINIONS.filter((m) => lvOf(p, m.node) > 0).map((m) => m.id);
   function speedMax(p) {
     let s = 2;
@@ -225,6 +233,12 @@
     const it = p.items[key]; if (!it || it.lv >= D.ENHANCE_MAX) return false;
     const c = D.enhanceCost(it); if (p.shards < c) return false;
     p.shards -= c; it.lv++; return true;
+  }
+  function enhanceN(p, key, n = 1) { let k = 0; while (k < n && enhance(p, key)) k++; return k; }
+  function enhanceAfford(p, key, cap = Infinity) {
+    const it = p.items[key]; if (!it) return 0; let lv = it.lv, s = p.shards, k = 0;
+    while (k < cap && lv < D.ENHANCE_MAX) { const c = D.enhanceCost({ ...it, lv }); if (s < c) break; s -= c; lv++; k++; }
+    return k;
   }
   // 한 부위에서 전투력이 가장 높아지는 장비. 지금 장비보다 나아야만 바꾼다.
   function bestItemFor(p, slot) {
@@ -465,5 +479,5 @@
   }
 
   T.META = { setKey, newProfile, load, save, reset, exportCode, importCode, backupInfo, replaceProfile, restoreBackup, lvOf, nodeState, unlock, unlockedMinions, speedMax, itemStats, itemName, computeStats,
-    pullCost, autoFam, afterFam, dexOwned, dexGems, dexPos, dexBonus, dexReady, claimDex, claimAllDex, mineCap, earn, reachWave, maxWaveOpen, towerClear, shopState, buyPrice, buyGems, sellGems, mineOpen, mineRate, mineTick, upgradeMine, achValue, achList, achReady, claimAch, claimAllAch, rollGrade, pull, equipItem, unequipSlot, enhance, autoEquip, afterGain, bestItemFor, spareOf, synth, synthAll, dismantle, combatPower, toggleFamiliar, buyMount, upgradeMount, setFormation, calcReward, applyReward };
+    enhanceN, enhanceAfford, unlockN, affordN, pullCost, autoFam, afterFam, dexOwned, dexGems, dexPos, dexBonus, dexReady, claimDex, claimAllDex, mineCap, earn, reachWave, maxWaveOpen, towerClear, shopState, buyPrice, buyGems, sellGems, mineOpen, mineRate, mineTick, upgradeMine, achValue, achList, achReady, claimAch, claimAllAch, rollGrade, pull, equipItem, unequipSlot, enhance, autoEquip, afterGain, bestItemFor, spareOf, synth, synthAll, dismantle, combatPower, toggleFamiliar, buyMount, upgradeMount, setFormation, calcReward, applyReward };
 })(typeof window !== 'undefined' ? (window.TLO = window.TLO || {}) : (global.TLO = global.TLO || {}));
