@@ -612,3 +612,4 @@ textarea.code:disabled { opacity: .5; }
 .idetail .enh .ec { font-size: 26px; display: flex; gap: 6px; align-items: center; white-space: nowrap; } .idetail .enh .ec.no { color: var(--danger); }
 .idetail .enh .hbuy .btn { height: 92px; }
 .idetail .enh + .acts { margin-top: 12px; }
+[data-hold] { touch-action: none; user-select: none; -webkit-user-select: none; }

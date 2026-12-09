@@ -151,25 +151,31 @@
       const r = M.mineRate(p);
       const card = (k) => {
         const def = D.MINE[k], lv = p.mine[k], max = lv >= D.MINE.max, c = max ? 0 : def.cost(lv);
-        const now = k === 'gold' ? r.gold : r.gems, nx = k === 'gold' ? def.rate(lv + 1, p.bestWave) : def.rate(lv + 1);
+        const now = k === 'gold' ? r.gold : r.gems, nx = (k === 'gold' ? def.rate(lv + 1, p.bestWave) : def.rate(lv + 1)) * (1 + app.stats().mineBonus);   // 연구 「광맥 탐지」 보너스 포함
         const ico = k === 'gold' ? coin : gem;
         return `<section class="panel mine-card mc-${k}"><div class="mine-art ma-${k}"><i></i></div>
           <div class="mc-body"><div class="mc-top"><h3>${def.name}</h3><b class="num">Lv.${lv}${max ? ' MAX' : ''}</b></div>
           <div class="kv"><span>시간당 채굴</span><b class="num">${ico} ${big(now * 3600)}</b></div>
           ${max ? '' : `<div class="kv"><span>다음 레벨</span><b class="num up">${ico} ${big(nx * 3600)} <small>(+${big((nx - now) * 3600)})</small></b></div>`}
-          <button class="btn ${p.gold >= c ? 'btn-primary' : 'btn-ghost'}" data-act="up" data-arg="${k}" data-cost="${c}" ${max || p.gold < c ? 'disabled' : ''}>${max ? '최고 레벨' : `${lv ? '강화' : '개척'} ${coin} <span class="num">${big(c)}</span>`}</button></div></section>`;
+          <button class="btn ${p.gold >= c ? 'btn-primary' : 'btn-ghost'}" data-hold="mineUp" data-arg="${k}" data-cost="${c}" ${max || p.gold < c ? 'disabled' : ''}>${max ? '최고 레벨' : `${lv ? '강화' : '개척'} ${coin} <span class="num">${big(c)}</span>`}</button></div></section>`;
       };
       return `<div class="scr">${head('광산', 'MINE', p)}
         <div class="mine-wrap scroll-y" data-keep="mine">
-          ${noxEye('광산은 마왕님이 자리를 비운 동안에도 캡니다. 최대 12시간까지 쌓입니다.')}
+          ${noxEye(`광산은 마왕님이 자리를 비운 동안에도 캡니다. 최대 ${Math.round(M.mineCap(p) / 3600)}시간까지 쌓입니다. 강화 버튼을 꾹 누르면 연속으로 올립니다.`)}
           ${card('gold')}${card('gem')}
           <section class="panel mine-sum"><div class="kv"><span>분당 합계</span><b class="num">${coin} ${big(r.gold * 60)} · ${gem} ${(r.gems * 60).toFixed(1)}</b></div>
           <p class="hint">금광 채굴량은 최고 웨이브가 오를수록 늘어납니다. 연구 「마왕의 재정」이 광산에도 적용됩니다.</p></section>
         </div></div>`;
     }
-    const re = () => mount(html(), { up: (k) => { if (M.upgradeMine(p, k)) { app.save(); toast(`${D.MINE[k].name} Lv.${p.mine[k]}`); re(); } else toast('골드가 부족합니다.', true); } });
+    const re = () => mount(html(), {});
+    // 꾹 누르면 연속 강화 (한 번 누르면 1레벨)
+    HOLD.fns.mineUp = {
+      begin: (k) => ({ lv0: p.mine[k] }),
+      step: (k) => { if (!M.upgradeMine(p, k)) return 0; app.save(); if (screenEl.querySelector('[data-hold="mineUp"]')) re(); return 1; },
+      end: (h) => { if (h.got) toast(`${D.MINE[h.arg].name} Lv.${h.lv0} → ${p.mine[h.arg]}`); else if (p.mine[h.arg] < D.MINE.max) toast('골드가 부족합니다.', true); },
+    };
     re();
-    onTick = () => { for (const bt of $$('[data-act="up"]', screenEl)) { const c = +bt.dataset.cost; if (c && p.mine[bt.dataset.arg] < D.MINE.max) { const ok = p.gold >= c; if (bt.disabled === ok) { bt.disabled = !ok; bt.className = 'btn ' + (ok ? 'btn-primary' : 'btn-ghost'); } } } };
+    onTick = () => { for (const bt of $$('[data-hold="mineUp"]', screenEl)) { const c = +bt.dataset.cost; if (c && p.mine[bt.dataset.arg] < D.MINE.max) { const ok = p.gold >= c; if (bt.disabled === ok) { bt.disabled = !ok; bt.className = 'btn ' + (ok ? 'btn-primary' : 'btn-ghost'); } } } };
   }
 
   // ───────── 지도 ─────────
@@ -744,7 +750,7 @@
       else if (!avail) act = `<button class="btn btn-primary" disabled>시대 ${m.era}에 해금</button>`;
       else if (!lv) { const c = D.mountUnlockCost(m); act = `<button class="btn btn-primary" data-act="buy" ${p.gold < c ? 'disabled' : ''}>제작 ${coin}<span class="num">${big(c)}</span></button>`; }
       else if (lv >= D.MOUNT_MAX) act = '<button class="btn btn-primary" disabled>최대 레벨</button>';
-      else { const c = D.mountLvCost(m, lv); act = `<button class="btn btn-primary" data-act="up" ${p.gold < c ? 'disabled' : ''}>레벨업 ${coin}<span class="num">${big(c)}</span></button>`; }
+      else { const c = D.mountLvCost(m, lv); act = `<button class="btn btn-primary" data-hold="mountUp" data-arg="${sel}" ${p.gold < c ? 'disabled' : ''}>레벨업 ${coin}<span class="num">${big(c)}</span></button>`; }
       return `<div class="scr">${head('탈것', 'MOUNTS', p)}
         <div class="mlist">${cards}</div>
         <aside class="idetail mdet panel nox-top">
@@ -759,8 +765,12 @@
     const handlers = {
       sel: (id) => { sel = id; re(); },
       buy: () => { if (M.buyMount(p, sel)) { commit(); toast(`${D.MOUNT[sel].name} 제작 완료`); re(); } },
-      up: () => { if (M.upgradeMount(p, sel)) { commit(); re(); } },
       ride: () => { p.mountEquip = p.mountEquip === sel ? null : sel; commit(); re(); },
+    };
+    HOLD.fns.mountUp = {
+      begin: (id) => ({ lv0: p.mounts[id] }),
+      step: (id) => { if (!M.upgradeMount(p, id)) return 0; app.save(); if (screenEl.querySelector('[data-hold="mountUp"]')) re(); return 1; },
+      end: (h) => { if (!h.got) return; app.refreshBattle(); cpPop(); toast(`${D.MOUNT[h.arg].name} Lv.${h.lv0} → ${p.mounts[h.arg]}`); },
     };
     const re = () => mount(html(), handlers);
     re();
