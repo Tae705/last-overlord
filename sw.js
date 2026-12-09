@@ -1,6 +1,6 @@
 // 서비스 워커: 한 번 열어 본 파일은 기기에 보관 → 인터넷이 끊겨도 실행, 홈 화면 앱으로 설치 가능
 // 코드(html·js·css)는 늘 새 버전을 먼저 받아 오고, 실패하면 보관본을 쓴다. 그림은 보관본을 먼저 쓴다.
-const CACHE = 'tlo-202612082354';
+const CACHE = 'tlo-202612090049';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {

@@ -64,13 +64,16 @@
 
   // 카드 결과 (소환 · 합성)
   function showCards(res, line, onClose) {
+    const all = res;
+    if (res.length > 30) res = res.slice().sort((a, b) => b.g - a.g || a.dup - b.dup);
     const cards = res.slice(0, 30).map((r, i) => {
       const img = r.kind === 'equip' ? `<img src="${iconSrc(r.slot)}" alt="">` : spr2(famSrc(r.id));
       const nm = r.kind === 'equip' ? M.itemName({ slot: r.slot, era: r.era }) : D.FAMILIAR[r.id].name;
       const d = r.dup ? (r.kind === 'equip' ? '중복 → 여분 +1' : `중복 → 경험치 +${r.gain}${r.lvUp ? ` (Lv +${r.lvUp})` : ''}`) : gradeOf(r.g).name;
       return `<div class="card grade-${r.g} ${r.g >= 3 ? 'hi' : ''}" style="animation-delay:${Math.min(i, 14) * 0.05}s">${r.dup ? '' : '<span class="new">NEW</span>'}${img}<div class="n gname grade-${r.g}">${nm}</div><div class="d">${d}</div></div>`;
     }).join('');
-    const more = res.length > 30 ? `<p class="hint">그 밖에 ${res.length - 30}개</p>` : '';
+    const cnt = D.GRADES.map((g, i) => [g, all.filter((r) => r.g === i).length]).filter(([, n]) => n);
+    const more = res.length > 30 ? `<p class="g-sum">${cnt.map(([g, n]) => `<span style="color:${g.color}">${g.name} <b class="num">${n}</b></span>`).join('')}<span class="muted">· 신규 <b class="num">${all.filter((r) => !r.dup).length}</b> · 높은 등급 30개만 표시</span></p>` : '';
     const ov = document.createElement('div'); ov.className = 'g-res';
     ov.innerHTML = `${noxEye(line)}<div class="cards scroll-y" style="grid-template-columns:repeat(${Math.min(5, res.length)}, minmax(0, 190px))">${cards}</div>${more}<button class="btn btn-primary" data-x="close">확인</button>`;
     ov.addEventListener('click', (e) => { e.stopPropagation(); if (e.target.closest('[data-x="close"]')) { ov.remove(); if (onClose) onClose(); } });
@@ -85,7 +88,7 @@
     const st = app.stats(), achN = M.achReady(p), mineOn = M.mineOpen(p), dexN = M.dexReady(p).length;
     const items = [
       ['research', '연구', 'NOX 연구', readyR], ['formation', '부하 편성', `${p.formation.length} / ${st.minionSlots}`],
-      ['equip', '장비', canSyn ? '합성 가능' : `조각 ${big(p.shards)}`, canSyn], ['gacha', '소환', '장비 · 사역마', p.gems >= D.GACHA.cost10],
+      ['equip', '장비', canSyn ? '합성 가능' : `조각 ${big(p.shards)}`, canSyn], ['gacha', '소환', '1 · 10 · 100회 · 자동', p.gems >= D.GACHA.cost10],
       ['familiar', '사역마', `${Object.keys(p.familiars).length}마리`], ['mount', '탈것', M.lvOf(p, 't3') ? `${Object.keys(p.mounts || {}).length}종 보유` : '시대 3 해금'],
       ['mine', '광산', mineOn ? `Lv ${p.mine.gold} · ${p.mine.gem}` : `W${D.MINE.unlockWave} 해금`, mineOn && p.gold >= Math.min(D.MINE.gold.cost(p.mine.gold), D.MINE.gem.cost(p.mine.gem)), !mineOn],
       ['ach', '업적', achN ? `보상 ${achN}개` : '보석 보상', achN > 0],
@@ -537,8 +540,29 @@
   }
 
   // ───────── 소환 (가챠) ─────────
+  // 자동 소환: 화면에 있는 동안 0.4초마다 (보석이 넉넉하면 100회, 아니면 10회). 보석이 모자라거나 멈춤 조건 등급이 나오면 멈춘다.
+  const STOP_AT = [null, 3, 4, 5, 6];   // 없음 · 유니크↑ · 전설↑ · 신화↑ · 초월
   function gacha(tab = 'equip') {
-    const p = app.p;
+    const p = app.p; let auto = null;   // { tab, n, best, fresh, timer }
+    const stopName = () => { const g = STOP_AT[p.settings.gachaStop || 0]; return g == null ? '멈춤 조건 없음' : `${D.GRADES[g].name} 이상 나오면 멈춤`; };
+    function stopAuto(msg) {
+      if (!auto) return; clearInterval(auto.timer); const a = auto; auto = null;
+      if (a.n) { if (a.tab === 'equip') gained(); else { M.afterFam(p); commit(); } }
+      if (screenEl.querySelector('.g-banner')) { re(); if (msg) toast(msg); }
+    }
+    function autoStep() {
+      if (!auto) return;
+      if (!screenEl.querySelector('.g-banner')) { stopAuto(); return; }
+      const n = p.gems >= D.GACHA.cost100 ? 100 : p.gems >= D.GACHA.cost10 ? 10 : 0;
+      if (!n) { stopAuto(`보석이 모자라 자동 소환을 멈췄습니다. (${n0(auto.n)}회)`); return; }
+      const res = M.pull(p, auto.tab, n); auto.n += n;
+      for (const r of res) { if (r.g > auto.best) auto.best = r.g; if (!r.dup) auto.fresh++; }
+      if (auto.tab === 'equip') M.afterGain(p); else M.afterFam(p);
+      app.save();
+      const g = STOP_AT[p.settings.gachaStop || 0], hit = g != null && res.some((r) => r.g >= g);
+      if (hit) { const top = res.filter((r) => r.g >= g); stopAuto(); showCards(top, `${D.GRADES[Math.max(...top.map((r) => r.g))].name} 등급이 나와 자동 소환을 멈췄습니다.`, re); return; }
+      re();
+    }
     function html() {
       const b = p.gacha[tab], lv = Math.min(D.GACHA.maxLevel, b.lv);
       const show = tab === 'equip' ? D.SLOTS.slice(0, 8).map((s, i) => `<div class="grade-${[1, 2, 4, 3, 5, 2, 1, 6][i]}"><img src="${iconSrc(s.id)}" alt=""></div>`).join('') + `<div class="grade-4"><img src="${iconSrc('weapon')}" alt=""></div>`
@@ -546,7 +570,7 @@
       const rates = D.RATES.map((row, i) => `<tr class="${i + 1 === lv ? 'cur' : ''}"><td>Lv.${i + 1}</td>${row.map((v) => `<td class="num ${v ? '' : 'z'}">${v ? v + '%' : '–'}</td>`).join('')}</tr>`).join('');
       return `<div class="scr">
         ${head('소환', 'SUMMON', p, `<button class="tab ${tab === 'equip' ? 'on' : ''}" data-act="tab" data-arg="equip">장비 소환</button><button class="tab ${tab === 'fam' ? 'on' : ''}" data-act="tab" data-arg="fam">사역마 소환</button>`)}
-        <section class="g-banner panel"><div class="bg"></div>
+        <section class="g-banner panel ${auto ? 'running' : ''}"><div class="bg"></div>
           <div class="k">${tab === 'equip' ? 'ARMORY OF THE ABYSS' : 'CONTRACT OF FAMILIARS'}</div>
           <h2>${tab === 'equip' ? '심연의 무기고' : '사역마 계약'}</h2>
           <p>${tab === 'equip' ? `현재 시대(${p.era}) 이하의 장비가 나옵니다. 같은 장비는 여분이 되어 합성 재료로 쓰입니다.${p.settings.autoEquip !== false ? ' 더 강한 장비는 자동으로 장착합니다.' : ''}` : '현재 시대의 사역마가 나옵니다. 같은 사역마는 경험치가 되어 레벨이 오릅니다.'}</p>
@@ -555,16 +579,22 @@
             <div class="bar"><i style="width:${lv >= D.GACHA.maxLevel ? 100 : Math.min(100, (b.count / D.GACHA.need(lv)) * 100)}%"></i></div>
             <div class="hint">${lv >= D.GACHA.maxLevel ? '최고 레벨' : `다음 레벨까지 <b class="num">${n0(D.GACHA.need(lv) - b.count)}</b>회 · 레벨이 오르면 높은 등급 확률이 늘어납니다.`} · 누적 <span class="num">${n0(b.total)}</span>회</div></div>
           <div class="g-acts">
-            <button class="btn btn-ghost" data-act="pull" data-arg="1" ${p.gems < D.GACHA.cost1 ? 'disabled' : ''}>1회 소환<small>${gem}<span class="num">${D.GACHA.cost1}</span></small></button>
-            <button class="btn btn-primary" data-act="pull" data-arg="10" ${p.gems < D.GACHA.cost10 ? 'disabled' : ''}>10회 소환<small>${gem}<span class="num">${n0(D.GACHA.cost10)}</span></small></button>
+            <button class="btn btn-ghost" data-act="pull" data-arg="1" ${p.gems < D.GACHA.cost1 || auto ? 'disabled' : ''}>1회 소환<small>${gem}<span class="num">${D.GACHA.cost1}</span></small></button>
+            <button class="btn btn-primary" data-act="pull" data-arg="10" ${p.gems < D.GACHA.cost10 || auto ? 'disabled' : ''}>10회 소환<small>${gem}<span class="num">${n0(D.GACHA.cost10)}</span></small></button>
+            <button class="btn btn-primary" data-act="pull" data-arg="100" ${p.gems < D.GACHA.cost100 || auto ? 'disabled' : ''}>100회 소환<small>${gem}<span class="num">${n0(D.GACHA.cost100)}</span></small></button>
+            <button class="btn ${auto ? 'btn-danger' : 'btn-ghost'} g-auto" data-act="auto" ${!auto && p.gems < D.GACHA.cost10 ? 'disabled' : ''}>${auto ? `자동 중지<small><span class="num">${n0(auto.n)}</span>회</small>` : '자동 소환<small>10·100회씩</small>'}</button>
           </div>
+          <button class="g-stop chip" data-act="stopc">${stopName()}</button>
+          ${auto ? `<div class="g-run"><b>자동 소환 중</b> · <span class="num">${n0(auto.n)}</span>회 · 신규 <span class="num">${auto.fresh}</span> · 최고 <span class="gname grade-${auto.best}">${D.GRADES[auto.best].name}</span></div>` : ''}
         </section>
         <aside class="g-rates panel scroll-y"><h3 class="hint">등급별 확률 (소환 레벨별) · 공개된 그대로 적용</h3>
           <table><thead><tr><th>레벨</th>${D.GRADES.map((g) => `<th style="color:${g.color}">${g.name}</th>`).join('')}</tr></thead><tbody>${rates}</tbody></table></aside>
       </div>`;
     }
     const handlers = {
-      tab: (t) => { tab = t; re(); },
+      tab: (t) => { if (auto) stopAuto(); tab = t; re(); },
+      auto: () => { if (auto) { stopAuto(`자동 소환을 멈췄습니다. (${n0(auto.n)}회)`); return; } auto = { tab, n: 0, best: 0, fresh: 0, timer: setInterval(autoStep, D.GACHA.autoEvery * 1000) }; autoStep(); },
+      stopc: () => { p.settings.gachaStop = ((p.settings.gachaStop || 0) + 1) % STOP_AT.length; app.save(); re(); },
       pull: (n) => {
         const res = M.pull(p, tab, +n); if (!res) { toast('보석이 부족합니다.', true); return; }
         if (tab === 'equip') gained();

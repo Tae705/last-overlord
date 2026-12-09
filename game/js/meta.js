@@ -183,8 +183,10 @@
     for (let g = 0; g < row.length; g++) { if (r < row[g]) return g; r -= row[g]; }
     return 0;
   }
+  // 10회 단위는 10회 묶음 가격 (100회 = 10회 × 10)
+  const pullCost = (count) => (count % 10 === 0 ? (D.GACHA.cost10 * count) / 10 : D.GACHA.cost1 * count);
   function pull(p, banner, count, rnd = Math.random) {
-    const cost = count === 10 ? D.GACHA.cost10 : D.GACHA.cost1 * count;
+    const cost = pullCost(count);
     if (p.gems < cost) return null;
     p.gems -= cost;
     const b = p.gacha[banner]; const results = [];
@@ -463,5 +465,5 @@
   }
 
   T.META = { setKey, newProfile, load, save, reset, exportCode, importCode, backupInfo, replaceProfile, restoreBackup, lvOf, nodeState, unlock, unlockedMinions, speedMax, itemStats, itemName, computeStats,
-    autoFam, afterFam, dexOwned, dexGems, dexPos, dexBonus, dexReady, claimDex, claimAllDex, mineCap, earn, reachWave, maxWaveOpen, towerClear, shopState, buyPrice, buyGems, sellGems, mineOpen, mineRate, mineTick, upgradeMine, achValue, achList, achReady, claimAch, claimAllAch, rollGrade, pull, equipItem, unequipSlot, enhance, autoEquip, afterGain, bestItemFor, spareOf, synth, synthAll, dismantle, combatPower, toggleFamiliar, buyMount, upgradeMount, setFormation, calcReward, applyReward };
+    pullCost, autoFam, afterFam, dexOwned, dexGems, dexPos, dexBonus, dexReady, claimDex, claimAllDex, mineCap, earn, reachWave, maxWaveOpen, towerClear, shopState, buyPrice, buyGems, sellGems, mineOpen, mineRate, mineTick, upgradeMine, achValue, achList, achReady, claimAch, claimAllAch, rollGrade, pull, equipItem, unequipSlot, enhance, autoEquip, afterGain, bestItemFor, spareOf, synth, synthAll, dismantle, combatPower, toggleFamiliar, buyMount, upgradeMount, setFormation, calcReward, applyReward };
 })(typeof window !== 'undefined' ? (window.TLO = window.TLO || {}) : (global.TLO = global.TLO || {}));
