@@ -83,6 +83,7 @@
 
   // ───────── 연구 ─────────
   const lvOf = (p, id) => p.research[id] || 0;
+  const levelCap = (p, n) => (n.capW ? Math.min(n.max, (n.capBase || 0) + Math.floor(Math.max(0, p.bestWave) / n.capW)) : n.max);
   function nodeState(p, n) {
     const lv = lvOf(p, n.id);
     if (n.id === 'core') return { lv, state: 'done' };
@@ -96,7 +97,10 @@
     else if (exclBlocked) state = 'blocked';
     else if (parentOk && reqOk) state = p.gold >= cost ? 'ready' : 'poor';
     else if (parentOk && !reqOk) state = 'wave';
-    return { lv, state, cost, parentOk, reqOk, exclBlocked, maxed };
+    // 3.0: 심연 각성은 최고 웨이브만큼만 올릴 수 있다 (골드로 끝없이 올려 폭주하지 않게)
+    const cap = levelCap(p, n), capOk = lv < cap;
+    if (!capOk && (state === 'ready' || state === 'poor')) state = 'wave';
+    return { lv, state, cost, parentOk, reqOk, exclBlocked, maxed, cap, capOk };
   }
   function unlock(p, id) {
     const n = D.RNODE[id]; const s = nodeState(p, n);
@@ -118,6 +122,7 @@
     let s = 2;
     if (lvOf(p, 't1') || p.bestWave >= 100) s = 3;
     if (lvOf(p, 't4') || p.bestWave >= 1000) s = 5;
+    if (lvOf(p, 't10') || p.bestWave >= 3000) s = 10;
     return s;
   }
 
@@ -380,7 +385,7 @@
   function towerClear(p, f) {
     if (f !== p.tower + 1 || f > D.TOWER.floors) return null;
     const m = 1 + computeStats(p).towerReward;
-    p.tower = f; const g = Math.round(D.TOWER.gold(f) * m), gm = Math.round(D.TOWER.gems(f) * m); earn(p, g, gm);
+    p.tower = f; const g = Math.round(D.TOWER.gold(f, p.bestWave) * m), gm = Math.round(D.TOWER.gems(f) * m); earn(p, g, gm);
     return { gold: g, gems: gm };
   }
 
@@ -478,6 +483,6 @@
     return newBest;
   }
 
-  T.META = { setKey, newProfile, load, save, reset, exportCode, importCode, backupInfo, replaceProfile, restoreBackup, lvOf, nodeState, unlock, unlockedMinions, speedMax, itemStats, itemName, computeStats,
+  T.META = { setKey, newProfile, load, save, reset, exportCode, importCode, backupInfo, replaceProfile, restoreBackup, lvOf, nodeState, levelCap, unlock, unlockedMinions, speedMax, itemStats, itemName, computeStats,
     enhanceN, enhanceAfford, unlockN, affordN, pullCost, autoFam, afterFam, dexOwned, dexGems, dexPos, dexBonus, dexReady, claimDex, claimAllDex, mineCap, earn, reachWave, maxWaveOpen, towerClear, shopState, buyPrice, buyGems, sellGems, mineOpen, mineRate, mineTick, upgradeMine, achValue, achList, achReady, claimAch, claimAllAch, rollGrade, pull, equipItem, unequipSlot, enhance, autoEquip, afterGain, bestItemFor, spareOf, synth, synthAll, dismantle, combatPower, toggleFamiliar, buyMount, upgradeMount, setFormation, calcReward, applyReward };
 })(typeof window !== 'undefined' ? (window.TLO = window.TLO || {}) : (global.TLO = global.TLO || {}));

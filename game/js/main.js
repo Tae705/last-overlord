@@ -78,7 +78,7 @@
     },
     hideBattle() { this.view = 'menu'; this.menuOpen = false; UI.hud.hide(); canvas.style.display = 'none'; },
     setSpeed(s) {
-      const max = this.stats().speedMax; if (s > max) { UI.toast(s === 3 ? '×3 배속: 최고 웨이브 100 또는 연구 「고속 연산」' : '×5 배속: 최고 웨이브 1000 또는 연구 「병렬 사고」', true); return; }
+      const max = this.stats().speedMax; if (s > max) { UI.toast(s === 3 ? '×3 배속: 최고 웨이브 100 또는 연구 「고속 연산」' : s === 5 ? '×5 배속: 최고 웨이브 1000 또는 연구 「병렬 사고」' : '×10 배속: 최고 웨이브 3000 또는 연구 「초고속 연산」', true); return; }
       this.speed = s; this.paused = false; this.p.speed = s; this.save(); UI.hud.setSpeed(s, false, max);
     },
     togglePause() { this.paused = !this.paused; UI.hud.setSpeed(this.speed, this.paused, this.stats().speedMax); },
@@ -247,7 +247,7 @@
     if (app.view !== 'battle' || typing(e)) return;
     if (UI.modalOpen()) { if (e.key === 'Escape') { UI.closeModal(); app.menuOpen = false; } return; }
     if (e.code === 'Space') { e.preventDefault(); app.togglePause(); }
-    else if (e.key >= '1' && e.key <= '4') app.setSpeed(UI.SPEEDS[+e.key - 1]);
+    else if (e.key >= '1' && e.key <= '5') app.setSpeed(UI.SPEEDS[+e.key - 1]);
     else if (e.key === 'Escape') app.openMenu();
     else if (e.key === 'b' || e.key === 'B') app.challenge();
     else if (e.key === 'm' || e.key === 'M') { if (!app.towerB) app.go('map'); }

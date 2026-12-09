@@ -177,7 +177,8 @@
   function mapScr() {
     const p = app.p, top = M.maxWaveOpen(p);
     const LANDS = ['인간 왕국 변경', '엘프의 숲', '드워프 산맥', '수인 대초원', '마도 도시', '천상의 계단', '기계 요새', '성역의 문', '세계의 끝', '신의 옥좌'];
-    const regionName = (start) => `${LANDS[Math.min(9, Math.floor((start - 1) / 1000))]} ${Math.floor(((start - 1) % 1000) / 100) + 1}구역`;
+    const DEPTH = ['', '심층 ', '최심층 '];   // 1만 웨이브마다 한 겹 더 깊이
+    const regionName = (start) => { const k = Math.floor((start - 1) / 1000); return `${DEPTH[Math.min(2, Math.floor(k / 10))]}${LANDS[k % 10]} ${Math.floor(((start - 1) % 1000) / 100) + 1}구역`; };
     let sel = Math.floor((app.battle.wave - 1) / 100);
     function html() {
       const cw = app.battle.wave, nReg = Math.floor((top - 1) / 100) + 1;
@@ -213,7 +214,7 @@
         const rec = D.towerRec(f), st = f <= p.tower ? 'done' : f === nx ? 'next' : 'lock';
         rows.push(`<div class="tf ${st} ${f % 10 === 0 ? 'ten' : ''}" ${st === 'next' ? 'id="tfNext"' : ''}><b class="num fl">${f}<small>층</small></b>
           <div class="tf-rec"><span class="hint">추천 전투력</span><b class="num ${cp >= rec ? 'ok' : 'no'}">${big(rec)}</b></div>
-          <div class="tf-rw">${coin}<span class="num">${big(D.TOWER.gold(f))}</span> ${gem}<span class="num">${big(D.TOWER.gems(f))}</span></div>
+          <div class="tf-rw">${coin}<span class="num">${big(D.TOWER.gold(f, p.bestWave))}</span> ${gem}<span class="num">${big(D.TOWER.gems(f))}</span></div>
           <div class="tf-st">${st === 'done' ? '돌파' : st === 'next' ? `<button class="btn btn-primary btn-sm" data-act="go">도전</button>` : '잠김'}</div></div>`);
       }
       const rec = D.towerRec(nx);
@@ -223,7 +224,7 @@
             <div class="tw-info"><h3>${all ? '용사의 탑 완전 정복' : `${nx}층 — 수문장`}</h3>
               <div class="kv"><span>추천 전투력</span><b class="num ${cp >= rec ? 'ok' : 'no'}">${big(rec)}</b></div>
               <div class="kv"><span>내 전투력</span><b class="num">${big(cp)}</b></div>
-              <div class="kv"><span>첫 돌파 보상</span><b class="num">${coin} ${big(D.TOWER.gold(nx))} · ${gem} ${big(D.TOWER.gems(nx))}</b></div>
+              <div class="kv"><span>첫 돌파 보상</span><b class="num">${coin} ${big(D.TOWER.gold(nx, p.bestWave))} · ${gem} ${big(D.TOWER.gems(nx))}</b></div>
               ${all ? '' : `<button class="btn btn-primary" data-act="go">${nx}층 도전 · 60초</button>`}</div></section>
           <p class="hint">${D.TOWER.floors}층까지. 층마다 수문장을 60초 안에 쓰러뜨리면 돌파합니다. 10층마다 보상 3배. 도전하는 동안 전장 사냥은 잠시 멈춥니다. (돌파 ${p.tower} / ${D.TOWER.floors})</p>
           <div class="tf-list scroll-y" data-keep="tower">${rows.join('')}</div>
@@ -301,10 +302,12 @@
   }
 
   // ───────── 연구 트리 ─────────
+  const RN0 = 300, RNS = 175;     // 첫 고리 반지름, 고리 간격
   function nodePos(n) {
     if (!n.br) return [0, 0];
-    const a = (D.BR[n.br].angle * Math.PI) / 180, r = 190 + (n.i - 1) * 150, lat = n.lat * 92;
-    return [Math.cos(a) * r - Math.sin(a) * lat, Math.sin(a) * r + Math.cos(a) * lat];
+    // 3.0: 가지 10개가 36° 간격이라 옆 노드는 픽셀이 아니라 각도(lat 1 = 7.5°)로 벌린다 → 안쪽에서도 이웃 가지와 안 겹친다
+    const r = RN0 + (n.i - 1) * RNS, a = ((D.BR[n.br].angle + n.lat * 7.5) * Math.PI) / 180;
+    return [Math.cos(a) * r, Math.sin(a) * r];
   }
   const TYPE_NAME = { normal: '일반 노드', enhance: '강화 노드', choice: '선택 노드', core: '핵심 노드', final: '최종 노드', era: '시대 노드' };
   const VIEW_BOX = { x0: 0, y0: 160, x1: 1080, y1: 1140 };     // 트리가 보이는 영역 (제목 아래 ~ 설명 패널 위)
@@ -313,7 +316,7 @@
     const p = app.p; let sel = selId || 'a1';
     const pos = Object.fromEntries(D.RESEARCH.map((n) => [n.id, nodePos(n)]));
     const labelPos = Object.fromEntries(Object.entries(D.BR).map(([k, b]) => {
-      const maxI = Math.max(...D.RESEARCH.filter((n) => n.br === k).map((n) => n.i)); const a = (b.angle * Math.PI) / 180, r = 190 + (maxI - 1) * 150 + 130;
+      const maxI = Math.max(...D.RESEARCH.filter((n) => n.br === k).map((n) => n.i)); const a = (b.angle * Math.PI) / 180, r = RN0 + (maxI - 1) * RNS + 140;
       return [k, [Math.cos(a) * r, Math.sin(a) * r]];
     }));
     const pts = Object.values(pos).concat(Object.values(labelPos));
@@ -332,7 +335,7 @@
       const nodes = D.RESEARCH.map((n) => {
         const s = M.nodeState(p, n), [x, y] = pos[n.id], col = n.br ? D.BR[n.br].color : '#36E2D2';
         const cls = [n.type, n.id === 'core' ? 'root done' : s.state === 'done' ? 'done' : s.lv > 0 ? 'part ' + s.state : s.state, n.id === sel ? 'sel' : ''].join(' ');
-        const lv = n.id === 'core' ? '' : n.max > 1 ? `${s.lv}` : s.lv ? '✓' : '';
+        const lv = n.id === 'core' ? '' : s.lv >= n.max ? '✓' : n.max > 1 ? `${s.lv}` : '';   // 최대 레벨이면 체크
         return `<div class="rn ${cls}" style="left:${x}px;top:${y}px;--bc:${col}"><i class="sh"></i><span class="lv">${lv}</span>${n.id === 'core' ? '' : `<span class="tl">${n.name}</span>`}</div>`;
       }).join('');
       const labels = Object.entries(D.BR).map(([k, b]) => `<div class="br-label" style="left:${labelPos[k][0]}px;top:${labelPos[k][1]}px;color:${b.color}">${b.name}</div>`).join('');
@@ -345,6 +348,7 @@
       if (parents.length) conds.push([s.parentOk, `선행: ${parents.map((q) => q.name).join(' 또는 ')}`]);
       if (n.req) conds.push([s.reqOk, `최고 웨이브 ${n0(n.req)} 도달 (현재 ${n0(p.bestWave)})`]);
       if (n.excl) conds.push([!s.exclBlocked, `「${D.RNODE[n.excl].name}」와 함께 고를 수 없음`]);
+      if (n.capW && !s.maxed) conds.push([s.capOk, `최고 웨이브 ${n.capW}마다 최대 레벨 +1 (지금 Lv ${n0(s.cap)}까지)`]);
       let btn;
       if (n.id === 'core') btn = '<button class="btn btn-primary" disabled>연구 완료</button>';
       else if (s.maxed) btn = '<button class="btn btn-primary" disabled>최대 레벨</button>';
@@ -763,7 +767,7 @@
   }
 
   // ───────── 전투 HUD ─────────
-  const SPEEDS = [1, 2, 3, 5];
+  const SPEEDS = [1, 2, 3, 5, 10];
   const hud = {
     el: null, last: {}, noxT: 0,
     build(st, tower) {

@@ -5,7 +5,7 @@
 
   // ───────── 기본 밸런스 ─────────
   const BAL = {
-    maxWave: 9999, aliveLimit: 1000,
+    maxWave: 30000, aliveLimit: 1000,                // 3.0: 9,999 → 30,000
     waveTime: 30, spawnFrac: 0.8,                   // 2.4: 기본 45초에서 플레이 테스트로 30초로 조정 (앞 80% = 24초 동안 출현)
     nLinear: 20, nQuad: 40000,                       // 2.3: N(w) = 3 + floor(w/20) + floor(w²/40000)
     eliteBase: 0.02, eliteW: 50000, eliteCap: 0.2,   // 3.4: 엘리트 수
@@ -34,13 +34,13 @@
     bossTime: 60,                                   // 보스 제한 시간 (초)
     bossBase: 30, bossPerN: 4,                      // 보스 체력 = 일반 적 체력 × (30 + 4 × 그 웨이브 적 수) × 등급 배율
     bossMul: { gate: 1, mid: 2, big: 2.5, legend: 4 },
-    bossHard: (w) => (1 + 24 * (1 - Math.exp(-w / 150))) * Math.exp(w / 7200),  // 초반 1배 → W400 약 25배 → W9999 약 100배 (모든 성장을 끝낸 마왕이 W9999 보스를 1분 안에 겨우 잡도록)
+    bossHard: (w) => (1 + 24 * (1 - Math.exp(-w / 150))) * Math.exp(Math.min(w, 10000) / 7200),   // 3.0: W10,000 이후로는 더 오르지 않음  // 초반 1배 → W400 약 25배 → W9999 약 100배 (모든 성장을 끝낸 마왕이 W9999 보스를 1분 안에 겨우 잡도록)
     autoDelay: 1,                                   // 자동 도전: 도전 조건이 차면 1초 뒤 도전
     killsToBoss: 50,                                // 2.6: 그 웨이브에서 적을 이만큼 쓰러뜨려야 보스 도전 가능
     farmMin: 12,                                    // 2.6: 파밍 한 바퀴(30초)에 나오는 적 최소 수 (초반 W1에도 12명)
   };
   // 파밍 한 바퀴의 적 수: 초반에도 넉넉하게, 후반은 웨이브 공식 그대로
-  const farmCount = (w) => Math.max(STAGE.farmMin + Math.floor(w / 50), waveCount(w));
+  const farmCount = (w) => Math.min(3000, Math.max(STAGE.farmMin + Math.floor(w / 50), waveCount(w)));   // 3.0: 한 바퀴 최대 3,000명 (보상은 한 바퀴 기준이라 그대로)
   // 실시간 보상: 적을 쓰러뜨리는 순간 지갑에 들어온다
   const REWARD = {
     // 적 1명 보상 = 웨이브 기준값 × 8 / (그 웨이브 적 수 + 5) → 웨이브가 오를수록 분당 수입이 고르게(직선으로) 는다
@@ -59,9 +59,10 @@
   }
   const bossTier = (w) => (w % 1000 === 0 ? 'legend' : w % 100 === 0 ? 'big' : w % 10 === 0 ? 'mid' : null);
   // 2.7: 적은 웨이브마다 곱으로 강해진다 (W9999 약 150억 배). 마왕은 「심연 각성」 연구(레벨마다 ×1.05)로 따라간다.
-  const GROW = { enemy: 0.0026, gold: 0.0022 };   // 골드는 적보다 조금 느리게 오른다 → 갈수록 벽이 생기고 시간을 들여 넘는다
-  const powX = (w) => Math.exp(GROW.enemy * (Math.max(1, w) - 1));      // 적 체력·공격력 배율
-  const goldX = (w) => Math.exp(GROW.gold * (Math.max(1, w) - 1));      // 골드 보상 배율 (보석은 오르지 않음)
+  const GROW = { enemy: 0.0026, gold: 0.0024, knee: 10000, late: 0.0026, goldLate: 0.0024 };   // 골드는 적보다 조금 느리게 오른다 → 갈수록 벽이 생기고 시간을 들여 넘는다
+  // 3.0: W10,000부터는 조금 완만하게 (골드 성장을 아주 조금 앞선다 → 벽은 있지만 꾸준히 넘어간다)
+  const powX = (w) => { w = Math.max(1, w); return Math.exp(GROW.enemy * (Math.min(w, GROW.knee) - 1) + GROW.late * Math.max(0, w - GROW.knee)); };   // 적 체력·공격력 배율
+  const goldX = (w) => { w = Math.max(1, w); return Math.exp(GROW.gold * (Math.min(w, GROW.knee) - 1) + GROW.goldLate * Math.max(0, w - GROW.knee)); };      // 골드 보상 배율 (보석은 오르지 않음)
   const hpScale = (w) => (1 + BAL.hpGrow * (w - 1)) * powX(w);
   const atkScale = (w) => (1 + BAL.atkGrow * (w - 1)) * powX(w);
   // 용사의 탑 층 보스 체력 · 추천 전투력 (TOWER는 아래에 정의, 호출 시점에 읽는다)
@@ -217,11 +218,11 @@
     N('t6', 'tech', 4, 1, 'era', '기계 병기 설계도', '시대 4 「기계 병기」 해금', { cost: 5000000, req: 2000, eff: { era: 4 }, parent: 't3' }),
     N('t7', 'tech', 5, 0, 'era', '특이점 코어', '시대 5 「첨단 마도 기술」 해금', { cost: 60000000, req: 5000, eff: { era: 5 }, parents: ['t5', 't6'] }),
     // 심연 각성 (2.7): 레벨마다 곱으로 오른다. 전투력이 경·해 단위까지 커지는 원천
-    N('x1', 'abyss', 1, 0, 'core', '심연의 힘', '공격력 ×1.05 (레벨마다 곱으로)', { max: 3000, cost: 1500, grow: 1.07, eff: { mulAtk: 0.05 }, parent: 'core' }),
-    N('x2', 'abyss', 2, 0, 'core', '심연의 피', '최대 체력 ×1.05 (레벨마다 곱으로)', { max: 3000, cost: 1500, grow: 1.07, eff: { mulHp: 0.05 }, parent: 'x1' }),
+    N('x1', 'abyss', 1, 0, 'core', '심연의 힘', '공격력 ×1.05 (레벨마다 곱으로)', { max: 5000, cost: 1500, grow: 1.06, capW: 40, capBase: 10, eff: { mulAtk: 0.05 }, parent: 'core' }),
+    N('x2', 'abyss', 2, 0, 'core', '심연의 피', '최대 체력 ×1.05 (레벨마다 곱으로)', { max: 5000, cost: 1500, grow: 1.06, capW: 40, capBase: 10, eff: { mulHp: 0.05 }, parent: 'x1' }),
     N('x3', 'abyss', 3, -0.8, 'normal', '심연의 눈', '치명타 피해 +5%', { max: 200, cost: 5000, grow: 1.12, eff: { critDmg: 0.05 }, parent: 'x2' }),
     N('x4', 'abyss', 3, 0.8, 'normal', '심연의 탐욕', '골드 획득 +5%', { max: 200, cost: 5000, grow: 1.12, eff: { goldPct: 0.05 }, parent: 'x2' }),
-    N('x5', 'abyss', 4, 0, 'final', '심연 동화', '공격력·체력 ×1.03 (레벨마다 곱으로)', { max: 2000, cost: 1e6, grow: 1.1, req: 500, eff: { mulAtk: 0.03, mulHp: 0.03 }, parents: ['x3', 'x4'] }),
+    N('x5', 'abyss', 4, 0, 'final', '심연 동화', '공격력·체력 ×1.03 (레벨마다 곱으로)', { max: 2000, cost: 1e6, grow: 1.1, req: 500, capW: 40, eff: { mulAtk: 0.03, mulHp: 0.03 }, parents: ['x3', 'x4'] }),
     // 마왕성 경영 (2.7): 광산·상점·탑·보석
     N('k1', 'econ', 1, 0, 'normal', '광맥 탐지', '광산 채굴량 +10%', { max: 30, cost: 3000, req: 50, eff: { mineBonus: 0.1 }, parent: 'core' }),
     N('k2', 'econ', 2, 0, 'normal', '장기 채굴', '자리 비움 채굴 최대 시간 +1시간', { max: 12, cost: 6000, req: 50, eff: { offlineH: 1 }, parent: 'k1' }),
@@ -235,6 +236,36 @@
     N('h4', 'chal', 3, 0, 'enhance', '탑 공략', '용사의 탑 수문장에게 주는 피해 +10%', { max: 20, cost: 5000, eff: { towerDmg: 0.1 }, parents: ['h2', 'h3'] }),
     N('h5', 'chal', 4, 0, 'normal', '불굴', '초당 체력 회복 +0.5%', { max: 10, cost: 10000, eff: { regenPct: 0.005 }, parent: 'h4' }),
     N('t8', 'tech', 6, 0, 'final', 'NOX 완전 각성', '모든 장비 효과 +15%', { cost: 300000000, eff: { equipPct: 0.15 }, parent: 't7' }),
+    // ───── 3.0 확장 연구 ─────
+    N('t10', 'tech', 3, -1.4, 'enhance', '초고속 연산', '배속 ×10 해금', { cost: 30000, req: 200, eff: { speed: 10 }, parent: 't4' }),
+    N('t11', 'tech', 7, -0.8, 'normal', 'NOX 과부하', 'NOX 공격 피해 +20%', { max: 50, cost: 1e9, grow: 1.15, req: 5000, eff: { noxDmg: 0.2 }, parent: 't8' }),
+    N('t12', 'tech', 7, 0.8, 'normal', '장비 공명', '모든 장비 효과 +2%', { max: 30, cost: 1e9, grow: 1.2, req: 5000, eff: { equipPct: 0.02 }, parent: 't8' }),
+    N('a7', 'atk', 6, -0.8, 'normal', '마왕의 분노', '공격력 +10%', { max: 50, cost: 5e6, grow: 1.15, req: 1000, eff: { atkPct: 0.1 }, parent: 'a6' }),
+    N('a8', 'atk', 6, 0.8, 'normal', '광속 연사', '공격 속도 +2%', { max: 30, cost: 5e6, grow: 1.18, req: 1000, eff: { aspdPct: 0.02 }, parent: 'a6' }),
+    N('a9', 'atk', 7, 0, 'final', '종말의 일격', '전체 공격력 +10%', { max: 20, cost: 1e9, grow: 1.3, req: 5000, eff: { finalAtk: 0.1 }, parents: ['a7', 'a8'] }),
+    N('c6', 'crit', 5, -0.8, 'normal', '급소 간파', '치명타 확률 +0.5%', { max: 20, cost: 2e6, grow: 1.2, req: 800, eff: { crit: 0.005 }, parent: 'c5' }),
+    N('c7', 'crit', 5, 0.8, 'normal', '처형인의 눈', '엘리트·보스에게 치명타 피해 +10%', { max: 30, cost: 2e6, grow: 1.15, req: 800, eff: { eliteCrit: 0.1 }, parent: 'c5' }),
+    N('c8', 'crit', 6, 0, 'final', '절명', '치명타 피해 +25%', { max: 40, cost: 5e8, grow: 1.2, req: 4000, eff: { critDmg: 0.25 }, parents: ['c6', 'c7'] }),
+    N('k6', 'econ', 5, -0.8, 'normal', '금광 확장', '광산 채굴량 +15%', { max: 30, cost: 1e6, grow: 1.2, req: 1000, eff: { mineBonus: 0.15 }, parent: 'k5' }),
+    N('k7', 'econ', 5, 0.8, 'normal', '전리품 창고', '골드·보석 획득 +5%', { max: 20, cost: 1e6, grow: 1.2, req: 1000, eff: { settleBonus: 0.05 }, parent: 'k5' }),
+    N('k8', 'econ', 6, 0, 'final', '마왕성 금고', '골드 획득 +10%', { max: 50, cost: 1e8, grow: 1.15, req: 3000, eff: { goldPct: 0.1 }, parents: ['k6', 'k7'] }),
+    N('e6', 'elem', 5, -0.8, 'normal', '지옥불', '화상 피해 +5%p', { max: 20, cost: 2e6, grow: 1.2, req: 800, eff: { burn: 0.05 }, parent: 'e5' }),
+    N('e7', 'elem', 5, 0.8, 'normal', '맹독 연구', '독과 화상 피해 +10%', { max: 30, cost: 2e6, grow: 1.15, req: 800, eff: { dotPct: 0.1 }, parent: 'e5' }),
+    N('e8', 'elem', 6, 0, 'final', '폭풍 친화', '연쇄 번개 확률 +1%', { max: 20, cost: 3e8, grow: 1.25, req: 4000, eff: { chainChance: 0.01 }, parents: ['e6', 'e7'] }),
+    N('s6', 'surv', 5, -0.8, 'normal', '흑요석 성벽', '최대 체력 +20%', { max: 50, cost: 1e6, grow: 1.15, req: 800, eff: { hpPct: 0.2 }, parent: 's5' }),
+    N('s7', 'surv', 5, 0.8, 'normal', '피의 계약', '입힌 피해의 0.2%를 체력으로 회복', { max: 20, cost: 1e6, grow: 1.2, req: 800, eff: { lifesteal: 0.002 }, parent: 's5' }),
+    N('s8', 'surv', 6, 0, 'final', '재생 결계', '초당 체력 회복 +0.3%', { max: 20, cost: 2e8, grow: 1.25, req: 4000, eff: { regenPct: 0.003 }, parents: ['s6', 's7'] }),
+    N('x6', 'abyss', 5, 0, 'core', '심연의 왕관', '공격력·체력 ×1.02 (레벨마다 곱으로)', { max: 5000, cost: 1e10, grow: 1.08, req: 3000, capW: 40, eff: { mulAtk: 0.02, mulHp: 0.02 }, parent: 'x5' }),
+    N('x7', 'abyss', 6, -0.8, 'normal', '공허의 칼날', '보스에게 주는 피해 +10%', { max: 100, cost: 1e12, grow: 1.12, req: 8000, eff: { bossDmg: 0.1 }, parent: 'x6' }),
+    N('x8', 'abyss', 6, 0.8, 'normal', '공허의 장막', '최대 체력 +50%', { max: 100, cost: 1e12, grow: 1.12, req: 8000, eff: { hpPct: 0.5 }, parent: 'x6' }),
+    N('l6', 'loot', 5, -0.8, 'normal', '보석 세공', '보석 획득 +5%', { max: 30, cost: 1e6, grow: 1.2, req: 800, eff: { gemPct: 0.05 }, parent: 'l5' }),
+    N('l7', 'loot', 5, 0.8, 'normal', '현상금 사냥', '엘리트·보스 처치 보상 +20%', { max: 20, cost: 1e6, grow: 1.2, req: 800, eff: { bossReward: 0.2, eliteReward: 0.2 }, parent: 'l5' }),
+    N('l8', 'loot', 6, 0, 'final', '황금 시대', '골드 획득 +15%', { max: 50, cost: 5e8, grow: 1.15, req: 4000, eff: { goldPct: 0.15 }, parents: ['l6', 'l7'] }),
+    N('h6', 'chal', 5, -0.8, 'normal', '정복자의 길', '용사의 탑 수문장에게 주는 피해 +15%', { max: 30, cost: 2e6, grow: 1.2, req: 1000, eff: { towerDmg: 0.15 }, parent: 'h5' }),
+    N('h7', 'chal', 5, 0.8, 'normal', '시간 정지', '보스 도전 제한 시간 +1초', { max: 15, cost: 2e6, grow: 1.25, req: 1000, eff: { bossTime: 1 }, parent: 'h5' }),
+    N('h8', 'chal', 6, 0, 'final', '패왕', '보스에게 주는 피해 +15%', { max: 40, cost: 5e8, grow: 1.2, req: 5000, eff: { bossDmg: 0.15 }, parents: ['h6', 'h7'] }),
+    N('m13', 'legion', 7, -0.8, 'normal', '군단 증원', '모든 부하의 능력치 비율 +1%p', { max: 30, cost: 5e8, grow: 1.2, req: 3000, eff: { minionRatio: 0.01 }, parent: 'm12' }),
+    N('m14', 'legion', 7, 0.8, 'normal', '계약의 각인', '사역마 효과 +5%', { max: 40, cost: 5e8, grow: 1.18, req: 3000, eff: { famPct: 0.05 }, parent: 'm12' }),
   ];
   for (const n of RESEARCH) n.parents = n.parents || (n.parent ? [n.parent] : []);
   const RNODE = Object.fromEntries(RESEARCH.map((n) => [n.id, n]));
@@ -286,7 +317,7 @@
   const eraPct = (e) => 1 + (e - 1) * 0.25;
   const DUP_SHARDS = [1, 3, 10, 30, 100, 300, 1000];
   const enhanceCost = (it) => (it.lv + 1) * (it.g + 1) * 4;
-  const ENHANCE_MAX = 20;
+  const ENHANCE_MAX = 100;                          // 3.0: 20 → 100
   // 장비 합성: 같은 등급 여분 몇 개로 한 등급 위를 만드나 (노멀→레어, 레어→에픽, 에픽→유니크, 유니크→전설, 전설→신화)
   const SYNTH = { need: [10, 8, 8, 8, 8] };
 
@@ -367,10 +398,12 @@
   // ───────── 용사의 탑 (2.6) ─────────
   // 층마다 수문장 하나. 60초 안에 쓰러뜨리면 다음 층이 열리고 처음 깬 층은 골드·보석을 많이 준다.
   const TOWER = {
-    floors: 200, time: 60,
+    floors: 300, time: 60,                                          // 3.0: 200 → 300층 (300층 ≈ W18,300)
     wave: (f) => Math.max(1, Math.round(Math.pow(f, 1.72))),        // 이 층의 적 강함 = 몇 웨이브 수준인가 (200층 ≈ W9070)
     hpMul: 1.5, atkMul: 1.5,                                         // 같은 웨이브 보스보다 단단하다 (200층 ≈ 모든 성장을 끝낸 마왕이 겨우)
-    gold: (f) => Math.round(2500 * Math.pow(1.04, f) * goldX(Math.pow(f, 1.72)) * (f % 10 === 0 ? 3 : 1)),   // 10층마다 3배
+    // 3.0: 내 최고 웨이브에서 ×1로 약 30분 사냥한 골드 × (1 + 층/100). 10층마다 3배.
+    //      탑 층 수준이 아니라 내 진행도에 묶어 둔다 → 탑 골드로 심연 연구를 사서 탑을 또 오르는 폭주가 생기지 않는다
+    gold: (f, bw = 1) => { bw = Math.max(1, bw); return Math.round(600 * (3 + 0.1 * bw) * goldX(bw) * (1 + f / 100) * (f % 10 === 0 ? 3 : 1)); },
     gems: (f) => Math.round((100 + 10 * f) * (f % 10 === 0 ? 3 : 1)),
     // 추천 전투력: 실제 전투 측정으로 맞춘 "전투력 → 보스에게 주는 초당 피해" 관계로, 40초 안에 잡는 전투력
     dpsA: 0.035, dpsB: 0.965,                                        // tools/sim_idle.js CAL=1 측정값으로 맞춤
